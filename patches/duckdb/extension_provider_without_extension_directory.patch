@@ -50,8 +50,22 @@ index 7aadf00763b..218b09a981b 100644
  	//! Open the library of an external extension, throws if it cannot be opened
  	virtual void *OpenLibrary(const string &filename, const string &filebase);
  	//! Look up a function in an opened library, returns nullptr if it is not there
+diff --git a/src/include/duckdb/main/extension_helper.hpp b/src/include/duckdb/main/extension_helper.hpp
+index 0e220a9c204..eb7072d4592 100644
+--- a/src/include/duckdb/main/extension_helper.hpp
++++ b/src/include/duckdb/main/extension_helper.hpp
+@@ -35,6 +35,9 @@ struct ExtensionAlias {
+ 
+ struct ExtensionInitResult {
+ 	string filename;
++	// The path recorded for the load. Set where the file was opened: the loader must not resolve a URL through the
++	// virtual filesystem, which would autoload the extension being loaded.
++	string canonical_filename_path;
+ 	string filebase;
+ 	ExtensionABIType abi_type = ExtensionABIType::UNKNOWN;
+ 
 diff --git a/src/main/extension/extension_helper.cpp b/src/main/extension/extension_helper.cpp
-index 1b5ff8d8738..10f7cd062de 100644
+index b8afd227377..6d2c3ca3c61 100644
 --- a/src/main/extension/extension_helper.cpp
 +++ b/src/main/extension/extension_helper.cpp
 @@ -365,6 +365,10 @@ vector<ExtensionUpdateResult> ExtensionHelper::UpdateExtensions(ClientContext &c
@@ -105,7 +119,7 @@ index 81a206813a6..e2a31e43c8b 100644
  }
  
 diff --git a/src/main/extension/extension_load.cpp b/src/main/extension/extension_load.cpp
-index f4c29aebdf5..ee46fb793dc 100644
+index f4c29aebdf5..d421996e91d 100644
 --- a/src/main/extension/extension_load.cpp
 +++ b/src/main/extension/extension_load.cpp
 @@ -519,6 +519,9 @@ bool ExtensionHelper::TryInitialLoad(DatabaseInstance &db, FileSystem &fs, const
@@ -118,6 +132,23 @@ index f4c29aebdf5..ee46fb793dc 100644
  	auto filename = fs.ConvertSeparators(extension);
  
  	bool direct_load;
+@@ -749,6 +752,7 @@ bool ExtensionHelper::TryInitialLoad(DatabaseInstance &db, FileSystem &fs, const
+ 	// Initialize the ExtensionInitResult
+ 	result.filebase = lowercase_extension_name;
+ 	result.filename = filename;
++	result.canonical_filename_path = fs.CanonicalizePath(filename);
+ 	result.lib_hdl = lib_hdl;
+ 	result.abi_type = parsed_metadata.abi_type;
+ 	result.duckdb_capi_version = parsed_metadata.duckdb_capi_version;
+@@ -858,7 +862,7 @@ void ExtensionHelper::LoadExternalExtensionInternal(DatabaseInstance &db, FileSy
+                                                     const string &repository_name, bool core_only,
+                                                     ExtensionActiveLoad &info, optional_ptr<ClientContext> context) {
+ 	auto extension_init_result = InitialLoad(db, fs, extension, repository_name, core_only);
+-	auto loaded_path = fs.CanonicalizePath(extension_init_result.filename);
++	auto loaded_path = extension_init_result.canonical_filename_path;
+ 
+ 	// C++ ABI
+ 	if (extension_init_result.abi_type == ExtensionABIType::CPP) {
 diff --git a/src/main/extension/external_extension_provider.cpp b/src/main/extension/external_extension_provider.cpp
 index 280791fa75b..e9a4356683e 100644
 --- a/src/main/extension/external_extension_provider.cpp
