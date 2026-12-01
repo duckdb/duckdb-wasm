@@ -96,6 +96,19 @@ export function testOPFSUnavailable(bundle: () => DuckDBBundle): void {
                 /OPFS is disabled in the config/,
             );
         });
+
+        it('fails ATTACH of an opfs:// database with the reason', async () => {
+            const conn = await instance.open(bundle(), { opfs: { disabled: true } });
+            await expectAsync(conn.query(`ATTACH 'opfs://opfs_disabled.db'`)).toBeRejectedWithError(
+                /OPFS is disabled in the config/,
+            );
+        });
+
+        it('mounts OPFS again when a later open does not disable it', async () => {
+            await instance.open(bundle(), { opfs: { disabled: true } });
+            const conn = await instance.open(bundle(), {});
+            expect(await homeDirectory(conn)).toEqual('opfs://home');
+        });
     });
 
     for (const refusal of REFUSALS) {
@@ -121,6 +134,20 @@ export function testOPFSUnavailable(bundle: () => DuckDBBundle): void {
             it('fails an opfs:// database with the refusal', async () => {
                 await instance.start(bundle(), refusal);
                 await expectAsync(instance.db!.open({ path: 'opfs://opfs_refused.db' })).toBeRejectedWithError(
+                    new RegExp(REFUSAL_MESSAGE),
+                );
+            });
+
+            it('fails ATTACH of an opfs:// database with the refusal', async () => {
+                const conn = await instance.open(bundle(), {}, refusal);
+                await expectAsync(conn.query(`ATTACH 'opfs://opfs_refused.db'`)).toBeRejectedWithError(
+                    new RegExp(REFUSAL_MESSAGE),
+                );
+            });
+
+            it('refuses registering opfs:// files with the refusal', async () => {
+                await instance.open(bundle(), {}, refusal);
+                await expectAsync(instance.db!.registerOPFSFileName('opfs://opfs_refused.csv')).toBeRejectedWithError(
                     new RegExp(REFUSAL_MESSAGE),
                 );
             });
