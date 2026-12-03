@@ -911,6 +911,11 @@ web::Status WebDB::Connection::InsertJSONFromPath(std::string_view path, std::st
     return web::Status::OK();
 }
 
+// RESET and SET ... = NULL pass a NULL value, which StringValue::Get rejects with an internal error
+static std::string StringOrEmpty(const Value& parameter) {
+    return parameter.IsNull() ? std::string{} : StringValue::Get(parameter);
+}
+
 // Register custom extension options in DuckDB for options that are handled in DuckDB-WASM instead of DuckDB
 void WebDB::RegisterCustomExtensionOptions(shared_ptr<duckdb::DuckDB> database) {
     DEBUG_TRACE();
@@ -925,27 +930,27 @@ void WebDB::RegisterCustomExtensionOptions(shared_ptr<duckdb::DuckDB> database) 
         };
         auto callback_s3_region = [](ClientContext& context, SetScope scope, Value& parameter) {
             auto webfs = io::WebFileSystem::Get();
-            webfs->Config()->duckdb_config_options.s3_region = StringValue::Get(parameter);
+            webfs->Config()->duckdb_config_options.s3_region = StringOrEmpty(parameter);
             webfs->IncrementCacheEpoch();
         };
         auto callback_s3_access_key_id = [](ClientContext& context, SetScope scope, Value& parameter) {
             auto webfs = io::WebFileSystem::Get();
-            webfs->Config()->duckdb_config_options.s3_access_key_id = StringValue::Get(parameter);
+            webfs->Config()->duckdb_config_options.s3_access_key_id = StringOrEmpty(parameter);
             webfs->IncrementCacheEpoch();
         };
         auto callback_s3_secret_access_key = [](ClientContext& context, SetScope scope, Value& parameter) {
             auto webfs = io::WebFileSystem::Get();
-            webfs->Config()->duckdb_config_options.s3_secret_access_key = StringValue::Get(parameter);
+            webfs->Config()->duckdb_config_options.s3_secret_access_key = StringOrEmpty(parameter);
             webfs->IncrementCacheEpoch();
         };
         auto callback_s3_session_token = [](ClientContext& context, SetScope scope, Value& parameter) {
             auto webfs = io::WebFileSystem::Get();
-            webfs->Config()->duckdb_config_options.s3_session_token = StringValue::Get(parameter);
+            webfs->Config()->duckdb_config_options.s3_session_token = StringOrEmpty(parameter);
             webfs->IncrementCacheEpoch();
         };
         auto callback_s3_endpoint = [](ClientContext& context, SetScope scope, Value& parameter) {
             auto webfs = io::WebFileSystem::Get();
-            webfs->Config()->duckdb_config_options.s3_endpoint = StringValue::Get(parameter);
+            webfs->Config()->duckdb_config_options.s3_endpoint = StringOrEmpty(parameter);
             webfs->IncrementCacheEpoch();
         };
         auto callback_reliable_head_requests = [](ClientContext& context, SetScope scope, Value& parameter) {
@@ -955,7 +960,7 @@ void WebDB::RegisterCustomExtensionOptions(shared_ptr<duckdb::DuckDB> database) 
         };
         auto callback_experimental_s3_tables_global_proxy = [](ClientContext& context, SetScope scope,
                                                                Value& parameter) {
-            experimental_s3_tables_global_proxy = StringValue::Get(parameter);
+            experimental_s3_tables_global_proxy = StringOrEmpty(parameter);
         };
 
         config.AddExtensionOption("builtin_httpfs", "Use built-in HTTPS support", LogicalType::BOOLEAN, false,
