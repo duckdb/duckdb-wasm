@@ -83,6 +83,7 @@ afterAll(async () => {
 
 import { testAllTypes, testAllTypesAsync } from './all_types.test';
 import { testBindings, testAsyncBindings } from './bindings.test';
+import { testAWSLogin } from './aws_login.test';
 import { testBatchStream } from './batch_stream.test';
 import { testFilesystem } from './filesystem.test';
 import { testAsyncBatchStream } from './batch_stream_async.test';
@@ -108,6 +109,7 @@ testAllTypes(() => db!);
 testAllTypesAsync(() => adb!);
 testSpill(() => adb!);
 testJsBufferFile();
+testAWSLogin(() => adb!);
 testBindings(() => db!, dataDir);
 testAsyncBindings(() => adb!, dataDir, duckdb.DuckDBDataProtocol.NODE_FS);
 testBatchStream(() => db!);
