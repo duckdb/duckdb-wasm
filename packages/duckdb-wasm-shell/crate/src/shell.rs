@@ -631,7 +631,7 @@ impl Shell {
                             terminal_width as u16,
                             UTF8_BORDERS_NO_HORIZONTAL,
                         )
-                        .unwrap_or_default();
+                        .unwrap_or_else(|e| format!("Error: {}", e));
                         s.writeln(&pretty_table);
                     }
                 });
@@ -852,7 +852,7 @@ impl Shell {
                     terminal_width as u16,
                     UTF8_BORDERS_NO_HORIZONTAL,
                 )
-                .unwrap_or_default();
+                .unwrap_or_else(|e| format!("Error: {}", e));
                 s.writeln(&pretty_table);
             }
 
