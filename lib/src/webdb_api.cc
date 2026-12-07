@@ -67,11 +67,6 @@ void duckdb_web_flush_files() {
     GET_WEBDB_OR_RETURN();
     webdb.FlushFiles();
 }
-/// Flush file buffer by path
-void duckdb_web_flush_file(const char* path) {
-    GET_WEBDB_OR_RETURN();
-    webdb.FlushFile(path);
-}
 /// Open a database
 void duckdb_web_open(WASMResponse* packed, const char* args) {
     GET_WEBDB(*packed);
@@ -128,11 +123,6 @@ void duckdb_web_fs_get_file_info_by_id(WASMResponse* packed, size_t file_id, siz
     GET_WEBDB(*packed);
     WASMResponseBuffer::Get().Store(*packed, webdb.GetFileInfo(file_id, cache_epoch));
 }
-/// Lookup file info
-void duckdb_web_fs_get_file_info_by_name(WASMResponse* packed, const char* file_name, size_t cache_epoch) {
-    GET_WEBDB(*packed);
-    WASMResponseBuffer::Get().Store(*packed, webdb.GetFileInfo(std::string_view{file_name}, cache_epoch));
-}
 /// Register a file at a url
 void duckdb_web_fs_register_file_url(WASMResponse* packed, const char* file_name, const char* file_url,
                                      uint32_t protocol, bool direct_io) {
@@ -172,12 +162,6 @@ void duckdb_web_get_version(WASMResponse* packed) {
 /// Get the duckdb feature flags
 uint32_t duckdb_web_get_feature_flags() { return ResolveFeatureFlags(); }
 /// Tokenize a query
-void duckdb_web_tokenize(WASMResponse* packed, const char* query) {
-    GET_WEBDB(*packed);
-    auto tokens = webdb.Tokenize(query);
-    WASMResponseBuffer::Get().Store(*packed, web::Result<std::string>(std::move(tokens)));
-}
-/// Tokenize a query
 void duckdb_web_tokenize_buffer(WASMResponse* packed, const uint8_t* buffer, size_t buffer_length) {
     GET_WEBDB(*packed);
     std::string_view query(reinterpret_cast<const char*>(buffer), buffer_length);
@@ -188,12 +172,6 @@ void duckdb_web_tokenize_buffer(WASMResponse* packed, const uint8_t* buffer, siz
 void duckdb_web_udf_scalar_create(WASMResponse* packed, ConnectionHdl connHdl, const char* args) {
     auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
     auto r = query_thread::Run([&] { return c->CreateScalarFunction(args); });
-    WASMResponseBuffer::Get().Store(*packed, std::move(r));
-}
-/// Prepare a query statement
-void duckdb_web_prepared_create(WASMResponse* packed, ConnectionHdl connHdl, const char* script) {
-    auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
-    auto r = query_thread::Run([&] { return c->CreatePreparedStatement(script); });
     WASMResponseBuffer::Get().Store(*packed, std::move(r));
 }
 /// Prepare a query statement
@@ -222,26 +200,12 @@ void duckdb_web_prepared_send(WASMResponse* packed, ConnectionHdl connHdl, size_
     auto r = query_thread::Run([&] { return c->SendPreparedStatement(statement_id, args_json); });
     WASMResponseBuffer::Get().Store(*packed, std::move(r));
 }
-/// Run a query
-void duckdb_web_query_run(WASMResponse* packed, ConnectionHdl connHdl, const char* script) {
-    auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
-    auto r = query_thread::Run([&] { return c->RunQuery(script); });
-    WASMResponseBuffer::Get().Store(*packed, std::move(r));
-}
-
 /// Run a query (as a buffer)
 void duckdb_web_query_run_buffer(WASMResponse* packed, ConnectionHdl connHdl, const uint8_t* buffer,
                                  size_t buffer_length) {
     auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
     std::string_view S(reinterpret_cast<const char*>(buffer), buffer_length);
     auto r = query_thread::Run([&] { return c->RunQuery(S); });
-    WASMResponseBuffer::Get().Store(*packed, std::move(r));
-}
-/// Start a pending query
-void duckdb_web_pending_query_start(WASMResponse* packed, ConnectionHdl connHdl, const char* script,
-                                    bool allow_stream_result) {
-    auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
-    auto r = query_thread::Run([&] { return c->PendingQuery(script, allow_stream_result); });
     WASMResponseBuffer::Get().Store(*packed, std::move(r));
 }
 /// Start a pending query
@@ -268,12 +232,6 @@ void duckdb_web_query_fetch_results(WASMResponse* packed, ConnectionHdl connHdl)
     auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
     auto r = query_thread::Run([&] { return c->FetchQueryResults(); });
     WASMResponseBuffer::Get().Store(*packed, r);
-}
-/// Get table names
-void duckdb_web_get_tablenames(WASMResponse* packed, ConnectionHdl connHdl, const char* query) {
-    auto c = reinterpret_cast<WebDB::Connection*>(connHdl);
-    auto r = query_thread::Run([&] { return c->GetTableNames(query); });
-    WASMResponseBuffer::Get().Store(*packed, std::move(r));
 }
 /// Get table names
 void duckdb_web_get_tablenames_buffer(WASMResponse* packed, ConnectionHdl connHdl, const uint8_t* buffer,
