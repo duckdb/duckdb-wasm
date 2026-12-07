@@ -93,7 +93,7 @@ Extension sizes will vary depending, among other things, on provided functionali
 ## Build from source
 
 See [docs/local_development_guide.md](docs/local_development_guide.md) for
-prerequisites, checkout and patches, building the `wasm_eh` and
+prerequisites, checkout and patches, building and serving the `wasm_eh` and
 `wasm_threads` bundles, loading extensions from the published repositories or
 from unsigned local checkouts, test data, and troubleshooting.
 
@@ -109,3 +109,4 @@ to build and test both Wasm variants with static and loadable extensions.
 | [@duckdb/duckdb-wasm](/packages/duckdb-wasm)             | Typescript API | Typescript |
 | [@duckdb/duckdb-wasm-app](/packages/duckdb-wasm-app)     | GitHub Page    | Typescript |
 | [@duckdb/react-duckdb](/packages/react-duckdb)           | React Hooks    | Typescript |
+| [shell](/shell)                                          | SQL Shell      | HTML       |
