@@ -42,10 +42,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
     protected readonly _logger: Logger;
     /** The worker */
     protected _worker: Worker | null = null;
-    /** The promise for the worker shutdown */
-    protected _workerShutdownPromise: Promise<null> | null = null;
-    /** Make the worker as terminated */
-    protected _workerShutdownResolver: (value: PromiseLike<null> | null) => void = () => {};
 
     /** The next message id */
     protected _nextMessageId = 0;
@@ -78,11 +74,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         this._worker.addEventListener('message', this._onMessageHandler);
         this._worker.addEventListener('error', this._onErrorHandler);
         this._worker.addEventListener('close', this._onCloseHandler);
-        this._workerShutdownPromise = new Promise<null>(
-            (resolve: (value: PromiseLike<null> | null) => void, _reject: (reason?: void) => void) => {
-                this._workerShutdownResolver = resolve;
-            },
-        );
     }
 
     /** Detach from worker */
@@ -92,19 +83,14 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         this._worker.removeEventListener('error', this._onErrorHandler);
         this._worker.removeEventListener('close', this._onCloseHandler);
         this._worker = null;
-        this._workerShutdownResolver(null);
-        this._workerShutdownPromise = null;
-        this._workerShutdownResolver = () => {};
     }
 
     /** Kill the worker */
     public async terminate(): Promise<void> {
         if (!this._worker) return;
         this._worker.terminate();
-        //await this._workerShutdownPromise; TODO deadlocking in karma?
+        // TODO wait for the worker to exit, deadlocking in karma?
         this._worker = null;
-        this._workerShutdownPromise = null;
-        this._workerShutdownResolver = () => {};
     }
 
     /** Post a task */
@@ -285,7 +271,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
                 }
                 break;
             case WorkerRequestType.CANCEL_PENDING_QUERY:
-                this._onInstantiationProgress = [];
                 if (response.type == WorkerResponseType.SUCCESS) {
                     task.promiseResolver(response.data);
                     return;
@@ -316,12 +301,9 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
 
     /** The worker was closed */
     protected onClose(): void {
-        this._workerShutdownResolver(null);
         if (this._pendingRequests.size != 0) {
             console.warn(`worker terminated with ${this._pendingRequests.size} pending requests`);
-            return;
         }
-        this._pendingRequests.clear();
     }
 
     /** Is in detached state, no worker defined */
@@ -577,16 +559,8 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         await this.postTask(task);
     }
 
-    /** Register an empty file buffer. */
-    public async registerEmptyFileBuffer(name: string): Promise<void> {
-        /*
-        const task = new WorkerTask<WorkerRequestType.REGISTER_FILE_BUFFER, [string, Uint8Array], null>(
-            WorkerRequestType.REGISTER_FILE_BUFFER,
-            [name, new Uint8Array()],
-        );
-        await this.postTask(task);
-*/
-    }
+    /** Does nothing. Kept for callers that register an empty buffer before they write a file. */
+    public async registerEmptyFileBuffer(name: string): Promise<void> {}
 
     /** Register a file buffer. */
     public async registerFileBuffer(name: string, buffer: Uint8Array): Promise<void> {
