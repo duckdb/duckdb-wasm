@@ -1,8 +1,9 @@
 # Local development guide
 
 Building DuckDB-Wasm from source as the `wasm_eh` (base) and `wasm_threads`
-bundles, and loading extensions from the published repositories (`core`,
-`core_nightly`, `community`) or from unsigned local checkouts.
+bundles, serving a SQL shell for the build, and loading extensions from the
+published repositories (`core`, `core_nightly`, `community`) or from unsigned
+local checkouts.
 
 ## 1. Prerequisites
 
@@ -13,7 +14,7 @@ The build requires:
 * Emscripten 6.0.9 or a compatible 6.0.x release, CMake, and ccache.
 * Ninja, or pass `GEN=make` to the loadable Make targets.
 * Rust (cargo) for `tools/dataprep`, which generates test and benchmark data.
-* Python 3 for the staging script.
+* Python 3 for the staging script and the shell server.
 * vcpkg when building the `aws` or `quack` extensions from local checkouts.
 * The DuckDB CLI when generating the complete test dataset.
 
@@ -65,16 +66,59 @@ PRAGMA version;    -- the OVERRIDE_GIT_DESCRIBE value, or the commit hash
 PRAGMA platform;   -- wasm_eh or wasm_threads
 ```
 
-## 4. Build
+## 4. Build and serve
 
-`main` has no page with a SQL prompt. Build both Wasm variants and the
-JavaScript package, then run the tests in section 6.1 or load the package
-from your own page.
+`shell/index.html` is a SQL shell for the engine built from this checkout: one
+HTML page that sends what you type to `AsyncDuckDB` and prints the result. It
+runs SQL only and has no dot commands.
+
+| Target | What it does |
+| ------ | ------------ |
+| `make serve PORT=8081` | Builds, then serves the page with the `wasm_eh` bundle |
+| `make serve_threads PORT=8081` | The same with the `wasm_threads` bundle |
+| `make shell_check` | Builds, then checks the page with both bundles in headless Chrome |
+| `make shell_build` | Builds only |
+
+The build is both Wasm variants with the local extension checkouts of section
+5.1, the JavaScript package, and `build/shell/duckdb-browser.mjs`: the package
+bundled with `apache-arrow`, so that the page needs no bundler. To include
+local checkouts by name:
 
 ```shell
-make build_loadable build_loadable_threads   # wasm_eh and wasm_threads, and the checkouts of section 5.1
-make js_release                              # packages/duckdb-wasm/dist
+make serve EXTENSIONS="httpfs aws quack"
 ```
+
+`scripts/serve_shell.py` serves on `127.0.0.1` with the HTTP cache off. Every
+response carries the two headers that make the page cross-origin isolated,
+which the `wasm_threads` bundle needs:
+
+```text
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+The URL selects the rest:
+
+| URL | Bundle | Extensions |
+| --- | ------ | ---------- |
+| `/` | `wasm_eh` | signed, from the published repositories |
+| `/?local-extensions` | `wasm_eh` | unsigned, from `build/extension_repository` (section 5.2) |
+| `/?local-extensions&threads` | `wasm_threads` | the same |
+
+The Make targets open the page with `?local-extensions`. An edit of
+`shell/index.html` shows after a reload. After a rebuild, close old tabs and
+open a fresh one, so that an old worker cannot reuse stale modules.
+
+To serve or check an existing build without rebuilding:
+
+```shell
+python3 scripts/serve_shell.py --port 8081 --open '/?local-extensions'
+node scripts/check_shell.cjs httpfs             # wasm_eh, and LOAD httpfs
+node scripts/check_shell.cjs --threads httpfs   # wasm_threads
+```
+
+The check starts its own server on a free port. It uses `CHROME_BIN` like the
+browser tests of section 6.1.
 
 ### 4.1 Partial rebuilds
 
@@ -116,16 +160,25 @@ wins over the default repository.
 
 ### 5.1 Local checkouts
 
-CI and local builds use `scripts/wasm_build_lib.sh`. Set a checkout variable to
-also build that extension; unset or empty variables skip it. There is no
-separate local build command. The paths are examples:
+CI and local builds use `scripts/wasm_build_lib.sh`. Name the extensions to
+build from local checkouts in `EXTENSIONS`; it accepts `httpfs`, `aws` and
+`quack`, and takes each from `${EXTENSIONS_ROOT}/duckdb-<name>`.
+`EXTENSIONS_ROOT` is the parent directory of this checkout unless set:
+
+```shell
+make serve EXTENSIONS="httpfs aws quack" EXTENSIONS_ROOT="$HOME/work"
+```
+
+A checkout variable names any other path and wins over `EXTENSIONS`; unset or
+empty variables skip the extension. The paths are examples:
 
 ```shell
 export DUCKDB_HTTPFS_DIRECTORY="$HOME/work/duckdb-httpfs"
 export DUCKDB_AWS_DIRECTORY="$HOME/work/duckdb-aws"
 export DUCKDB_QUACK_DIRECTORY="$HOME/work/duckdb-quack"
 
-make build_loadable build_loadable_threads   # wasm_eh and wasm_threads
+make serve                                   # or serve_threads, shell_check
+make build_loadable build_loadable_threads   # the Wasm variants only
 ```
 
 Each checkout must contain `CMakeLists.txt` and `extension_config.cmake` and
@@ -163,7 +216,9 @@ the database. SQL cannot enable unsigned extensions afterward.
 
 Set `allowUnsignedExtensions: true` in the startup config. It disables
 signature checks for every source in that database, including `core_nightly`.
-For React apps:
+The shell page of section 4 sets it when its URL has `?local-extensions` and
+the host is `localhost`, `127.0.0.1` or `[::1]`, and takes extensions from its
+own `/extension_repository`. For React apps:
 
 ```tsx
 <DuckDBProvider config={{ allowUnsignedExtensions: true }}>
@@ -291,12 +346,12 @@ These checks do not run native C++ tests, benchmarks, or linting.
 | `duckdb-threads.pthread.js: No such file or directory` | Emscripten 6 uses the main threads worker for pthreads and no longer emits the legacy file. | The bundler now creates the legacy filename as a compatibility alias of the main threads worker. |
 | A repeated Wasm build fails while patching `markAsFinished` | The generated Emscripten glue had already been patched. | The glue patch is now idempotent and safely handles repeated builds. |
 | `chmod: duckdb: No such file or directory` during `make build/data` | The data script detected the DuckDB CLI but invoked a nonexistent submodule build. | The script now prefers `DUCKDB_SHELL`, then a native CLI built from the DuckDB submodule, and finally `duckdb` from `PATH`. |
-| `listen EPERM` or an occupied port while starting a server | The environment prevents binding the requested port, or another process already uses it. | Allow local port binding or select another port. |
+| `listen EPERM` or an occupied port while starting a server | The environment prevents binding the requested port, or another process already uses it. | Allow local port binding or select another port, for example `PORT=8091`. |
 | Terminal tab closes after a failed Make command | `set -e` exits the interactive shell when a command fails. | Run `set +e` and use the `&&` chains in section 6.1. |
-| Karma cannot launch Chrome on macOS: `spawn Unknown system error -88` | macOS rejects the Chrome executable as a malformed Mach-O file (`EBADMACHO`). | Set `CHROME_BIN` to installed Chrome and check `"$CHROME_BIN" --version`, as in section 6.1. |
+| Karma or `make shell_check` cannot launch Chrome on macOS: `spawn Unknown system error -88` | macOS rejects the Chrome executable as a malformed Mach-O file (`EBADMACHO`). | Set `CHROME_BIN` to installed Chrome and check `"$CHROME_BIN" --version`, as in section 6.1. |
 | Puppeteer/Karma fails under Node.js 26 | The current test dependencies are incompatible with Node.js 26. | Run browser tests with Node.js 24. This does not prevent building the app with Node.js 26. |
 | `could not be fetched from .../<commit-hash>/...` with the submodule at a tag | Built without `OVERRIDE_GIT_DESCRIBE`. | Export it as in section 3 and rebuild both variants. |
 | Extension fetch returns HTTP 403 or 404 | The binary is unavailable at the requested version/platform path, or the server points at another checkout. | Check the full URL and server directory; run the `curl` loop in section 5.4; use `FROM core` or a local checkout. |
 | Extension metadata mismatch | The binary was built for another version or platform. | Rebuild it; renaming the directory does not change its metadata. |
-| Unsigned-extension error | `allowUnsignedExtensions` was not set before the database opened. | Set it in the startup config (section 5.2) and open a fresh tab. |
+| Unsigned-extension error | `allowUnsignedExtensions` was not set before the database opened. | Set it in the startup config (section 5.2), or open the shell page with `?local-extensions`, in a fresh tab. |
 | HTTPFS fails on OpenSSL or `curl/curl.h` | The HTTPFS revision lacks the required Emscripten guards. | Use a revision with those guards. A warning about its unused `vcpkg.json` is expected for an HTTPFS-only Wasm build. |

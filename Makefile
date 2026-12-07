@@ -16,6 +16,7 @@ LIB_XRAY_DIR="${ROOT_DIR}/build/Xray"
 DUCKDB_WASM_DIR="${ROOT_DIR}/packages/duckdb/src/wasm"
 TARGET=base
 GEN?=ninja
+PORT?=8081
 
 DUCKDB_HASH=${shell cd submodules/duckdb && git reflog -n 1 | head -c 10}
 
@@ -31,9 +32,15 @@ JS_FILTER=
 
 EXTENSION_CACHE_DIR="${ROOT_DIR}/.ccache/extension"
 JSON_EXTENSION_CACHE_FILE="${EXTENSION_CACHE_DIR}/json"
-DUCKDB_HTTPFS_DIRECTORY?=
-DUCKDB_AWS_DIRECTORY?=
-DUCKDB_QUACK_DIRECTORY?=
+# Local extension checkouts to build, by name: EXTENSIONS="httpfs aws quack" takes ${EXTENSIONS_ROOT}/duckdb-<name>.
+# A DUCKDB_<NAME>_DIRECTORY variable names another path.
+EXTENSIONS?=
+EXTENSIONS_ROOT?=$(abspath ${ROOT_DIR}/..)
+$(if $(filter-out httpfs aws quack,${EXTENSIONS}),$(error EXTENSIONS takes httpfs, aws and quack, not: $(filter-out httpfs aws quack,${EXTENSIONS})))
+DUCKDB_HTTPFS_DIRECTORY?=$(if $(filter httpfs,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-httpfs)
+DUCKDB_AWS_DIRECTORY?=$(if $(filter aws,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-aws)
+DUCKDB_QUACK_DIRECTORY?=$(if $(filter quack,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-quack)
+LOCAL_EXTENSIONS=$(if ${DUCKDB_HTTPFS_DIRECTORY},httpfs) $(if ${DUCKDB_AWS_DIRECTORY},aws) $(if ${DUCKDB_QUACK_DIRECTORY},quack)
 VCPKG_TOOLCHAIN_PATH?=${HOME}/vcpkg/scripts/buildsystems/vcpkg.cmake
 
 cpp_lib: lib_tests
@@ -375,6 +382,25 @@ build_loadable_threads:
 
 build_loadable_unsigned: build_loadable
         # need to propagate the unsigned flag
+
+# Everything shell/index.html loads: both Wasm variants with the local extension checkouts, the JavaScript package,
+# and that package bundled with apache-arrow, so that the page imports it without a bundler of its own
+.PHONY: shell_build
+shell_build: build_loadable_threads build_loadable js_debug
+	mkdir -p build/shell
+	npx esbuild packages/duckdb-wasm/dist/duckdb-browser.mjs --bundle --format=esm --outfile=build/shell/duckdb-browser.mjs
+
+.PHONY: serve serve_threads
+serve: shell_build
+	python3 ${ROOT_DIR}/scripts/serve_shell.py --port "${PORT}" --open '/?local-extensions'
+
+serve_threads: shell_build
+	python3 ${ROOT_DIR}/scripts/serve_shell.py --port "${PORT}" --open '/?local-extensions&threads'
+
+.PHONY: shell_check
+shell_check: shell_build
+	node ${ROOT_DIR}/scripts/check_shell.cjs ${LOCAL_EXTENSIONS}
+	node ${ROOT_DIR}/scripts/check_shell.cjs --threads ${LOCAL_EXTENSIONS}
 
 .PHONY: app_server
 app_server:
