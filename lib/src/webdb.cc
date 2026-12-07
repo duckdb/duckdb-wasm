@@ -1109,8 +1109,6 @@ void WebDB::Disconnect(Connection* session) { connections_.erase(session); }
 
 /// Flush all file buffers
 void WebDB::FlushFiles() { file_page_buffer_->FlushFiles(); }
-/// Flush file by path
-void WebDB::FlushFile(std::string_view path) { file_page_buffer_->FlushFile(path); }
 
 /// Reset the database
 web::Status WebDB::Reset() {
