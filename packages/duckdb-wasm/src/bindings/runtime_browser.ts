@@ -355,6 +355,27 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                     }
 
                     // Supports ranges?
+                    // A size taken from headers is only good for ranged reads when the response was not
+                    // compressed: next to a Content-Encoding, Content-Length (and a Content-Range total) is the size
+                    // of the gzip representation, and a Range may have been applied to it. Cross-origin a browser
+                    // hides Content-Encoding and Content-Range unless the server exposes them, but Content-Type is
+                    // always visible and hosts compress by type. So: a small file, or one of a compressible type, is
+                    // fetched whole (the browser decodes it; the body is the file and its length); binaries keep
+                    // their header size and ranged reads.
+                    const FULL_READ_WHEN_SIZE_BELOW = 1 << 20;
+                    const COMPRESSIBLE_TYPE = /^\s*(text\/|application\/(json|javascript|ecmascript|xml|xhtml\+xml|x-ndjson|jsonl|csv|x-csv|x-www-form-urlencoded|graphql|ld\+json|wasm)|[^;]*\+(json|xml))/i;
+                    const header = (req: XMLHttpRequest, name: string): string | null => {
+                        try { return req.getResponseHeader(name); } catch (e: any) { return null; }
+                    };
+                    const readWhole = (req: XMLHttpRequest, size: string | null): boolean => {
+                        if (!file.allowFullHttpReads) return false;
+                        if (size !== null && +size < FULL_READ_WHEN_SIZE_BELOW) return true;
+                        const encoding = header(req, 'Content-Encoding')?.trim().toLowerCase();
+                        if (encoding && encoding !== 'identity') return true;
+                        const type = header(req, 'Content-Type');
+                        return type !== null && COMPRESSIBLE_TYPE.test(type);
+                    };
+                    let fetchWhole = false;
                     let contentLength = null;
                     let error: any | null = null;
                     if (!file.forceFullHttpReads && (file.reliableHeadRequests || !file.allowFullHttpReads)) {
@@ -374,7 +395,8 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                             // Supports range requests
                             contentLength = null;
                             try { contentLength = xhr.getResponseHeader('Content-Length'); } catch (e: any) {console.warn(`Failed to get Content-Length on request`);}
-                            if (contentLength !== null && xhr.status == 206) {
+                            fetchWhole = contentLength !== null && xhr.status == 206 && readWhole(xhr, contentLength);
+                            if (contentLength !== null && xhr.status == 206 && !fetchWhole) {
                                 const result = (mod._malloc(3 * 8) >>> 0);
                                 mod.HEAPF64[(result >>> 3) + 0] = +contentLength;
                                 mod.HEAPF64[(result >>> 3) + 1] = 0;
@@ -391,7 +413,7 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
 
                     // Try to fallback to full read?
                     if (file.allowFullHttpReads) {
-                        if (!file.forceFullHttpReads) {
+                        if (!file.forceFullHttpReads && !fetchWhole) {
                             // 2. Send a dummy GET range request querying the first byte of the file
                             //          -> good IFF status is 206 and contentLenght2 is 1
                             //          -> otherwise, iff 200 and contentLenght2 == contentLenght
@@ -407,7 +429,9 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                             const response = sendBinaryXHR(xhr);
                             let actualContentLength = null;
                             try { actualContentLength = xhr.getResponseHeader('Content-Length'); } catch (e: any) {console.warn(`Failed to get Content-Length on request`);}
-                            const contentRange = actualContentLength?.split('/')[1];
+                            // The total is in Content-Range ("bytes 0-0/590"), not in Content-Length.
+                            const contentRangeTotal = header(xhr, 'Content-Range')?.split('/')[1]?.trim();
+                            const contentRange = contentRangeTotal && contentRangeTotal !== '*' ? contentRangeTotal : undefined;
                             const contentLength2 = actualContentLength;
 
                             let presumedLength = null;
@@ -438,7 +462,8 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                                 xhr.status == 206 &&
                                 contentLength2 !== null &&
                                 +contentLength2 == 1 &&
-                                presumedLength !== null
+                                presumedLength !== null &&
+                                !readWhole(xhr, presumedLength)
                             ) {
                                 const result = (mod._malloc(3 * 8) >>> 0);
                                 mod.HEAPF64[(result >>> 3) + 0] = +presumedLength;
