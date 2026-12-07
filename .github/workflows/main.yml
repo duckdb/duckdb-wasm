@@ -67,7 +67,6 @@ jobs:
                       ./node_modules
                       ./packages/benchmarks/node_modules
                       ./packages/duckdb-wasm/node_modules
-                      ./packages/duckdb-wasm-shell/node_modules
                   key: ${{ runner.os }}-yarn-${{ hashFiles('./yarn.lock') }}
                   restore-keys: |
                       ${{ runner.os }}-yarn-
@@ -83,12 +82,6 @@ jobs:
               with:
                   script: |-
                       yarn workspace @duckdb/duckdb-wasm run lint
-
-            - name: Lint @duckdb/duckdb-wasm-shell
-              uses: duckdb/duckdb-wasm-ci-env@f10a0954b7b2b98e8526e0f7bbcb10e614defcbd
-              with:
-                  script: |-
-                      yarn workspace @duckdb/duckdb-wasm-shell run lint
 
             - name: Lint @duckdb/benchmarks
               uses: duckdb/duckdb-wasm-ci-env@f10a0954b7b2b98e8526e0f7bbcb10e614defcbd
@@ -617,19 +610,6 @@ jobs:
               run: |
                   git submodule status > git_submodule_status.txt
 
-            - name: Cache rust build
-              uses: actions/cache@v5
-              with:
-                  path: |
-                      ./.cargo/bin/
-                      ./.cargo/registry/index/
-                      ./.cargo/registry/cache/
-                      ./.cargo/git/db/
-                      ./target
-                  key: ${{ runner.os }}-shell-${{ hashFiles('./Cargo.lock') }}-${{ hashFiles('./packages/duckdb-wasm-shell/crate/src/**') }}
-                  restore-keys: |
-                      ${{ runner.os }}-shell-
-
             - name: Cache node_modules
               uses: actions/cache@v5
               with:
@@ -637,7 +617,6 @@ jobs:
                       ./node_modules
                       ./packages/benchmarks/node_modules
                       ./packages/duckdb-wasm/node_modules
-                      ./packages/duckdb-wasm-shell/node_modules
                   key: ${{ runner.os }}-yarn-${{ hashFiles('./yarn.lock') }}
                   restore-keys: |
                       ${{ runner.os }}-yarn-
@@ -687,13 +666,6 @@ jobs:
                       rm -rf ./packages/duckdb-wasm/dist/
                       yarn workspace @duckdb/duckdb-wasm build:release
                       yarn workspace @duckdb/duckdb-wasm docs
-
-            - name: Build @duckdb/duckdb-wasm-shell
-              shell: bash
-              run: |
-                      rm -rf ./packages/duckdb-wasm-shell/dist/
-                      yarn workspace @duckdb/duckdb-wasm-shell install:wasmpack
-                      yarn workspace @duckdb/duckdb-wasm-shell build:release
 
             - name: Build @duckdb/duckdb-wasm-app
               shell: bash
@@ -928,19 +900,6 @@ jobs:
               run: |
                   git submodule status > git_submodule_status.txt
 
-            - name: Cache rust build
-              uses: actions/cache@v5
-              with:
-                  path: |
-                      ./.cargo/bin/
-                      ./.cargo/registry/index/
-                      ./.cargo/registry/cache/
-                      ./.cargo/git/db/
-                      ./target
-                  key: ${{ runner.os }}-shell-${{ hashFiles('./Cargo.lock') }}-${{ hashFiles('./packages/duckdb-wasm-shell/crate/src/**') }}
-                  restore-keys: |
-                      ${{ runner.os }}-shell-
-
             - name: Cache node_modules
               uses: actions/cache@v5
               with:
@@ -948,7 +907,6 @@ jobs:
                       ./node_modules
                       ./packages/benchmarks/node_modules
                       ./packages/duckdb-wasm/node_modules
-                      ./packages/duckdb-wasm-shell/node_modules
                   key: ${{ runner.os }}-yarn-${{ hashFiles('./yarn.lock') }}
                   restore-keys: |
                       ${{ runner.os }}-yarn-
@@ -1008,13 +966,6 @@ jobs:
                       rm -rf ./packages/duckdb-wasm/dist/
                       yarn workspace @duckdb/duckdb-wasm build:release
                       yarn workspace @duckdb/duckdb-wasm docs
-
-            - name: Build @duckdb/duckdb-wasm-shell
-              shell: bash
-              run: |
-                      rm -rf ./packages/duckdb-wasm-shell/dist/
-                      yarn workspace @duckdb/duckdb-wasm-shell install:wasmpack
-                      yarn workspace @duckdb/duckdb-wasm-shell build:release
 
             - name: Build @duckdb/duckdb-wasm-app
               shell: bash
@@ -1089,19 +1040,6 @@ jobs:
               run: |
                   git submodule status > git_submodule_status.txt
 
-            - name: Cache rust build
-              uses: actions/cache@v5
-              with:
-                  path: |
-                      ./.cargo/bin/
-                      ./.cargo/registry/index/
-                      ./.cargo/registry/cache/
-                      ./.cargo/git/db/
-                      ./target
-                  key: ${{ runner.os }}-shell-${{ hashFiles('./Cargo.lock') }}-${{ hashFiles('./packages/duckdb-wasm-shell/crate/src/**') }}
-                  restore-keys: |
-                      ${{ runner.os }}-shell-
-
             - name: Cache node_modules
               uses: actions/cache@v5
               with:
@@ -1109,7 +1047,6 @@ jobs:
                       ./node_modules
                       ./packages/benchmarks/node_modules
                       ./packages/duckdb-wasm/node_modules
-                      ./packages/duckdb-wasm-shell/node_modules
                   key: ${{ runner.os }}-yarn-${{ hashFiles('./yarn.lock') }}
                   restore-keys: |
                       ${{ runner.os }}-yarn-
@@ -1170,13 +1107,6 @@ jobs:
                       yarn workspace @duckdb/duckdb-wasm build:release
                       yarn workspace @duckdb/duckdb-wasm docs
 
-            - name: Build @duckdb/duckdb-wasm-shell
-              shell: bash
-              run: |
-                      rm -rf ./packages/duckdb-wasm-shell/dist/
-                      yarn workspace @duckdb/duckdb-wasm-shell install:wasmpack
-                      yarn workspace @duckdb/duckdb-wasm-shell build:release
-
             - name: Build @duckdb/duckdb-wasm-app
               shell: bash
               run: |
@@ -1214,7 +1144,6 @@ jobs:
               run: |
                   echo "${TAG}"
                   ./scripts/npm_publish_lib.sh
-                  ./scripts/npm_publish_shell.sh
                   ./scripts/npm_publish_react.sh
 
             - name: Publish to NPM on tag
@@ -1224,7 +1153,6 @@ jobs:
               run: |
                   echo "${TAG}"
                   ./scripts/npm_publish_lib.sh
-                  ./scripts/npm_publish_shell.sh
                   ./scripts/npm_publish_react.sh
 
     merge_reports:

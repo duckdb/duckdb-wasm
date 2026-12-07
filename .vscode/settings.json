@@ -38,7 +38,7 @@
     },
 
     /* Eslint */
-    "eslint.workingDirectories": ["./packages/duckdb-wasm", "./packages/benchmarks", "./packages/duckdb-wasm-shell"],
+    "eslint.workingDirectories": ["./packages/duckdb-wasm", "./packages/benchmarks"],
 
     /* Language settings */
     "[javascript]": {
