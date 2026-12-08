@@ -546,10 +546,10 @@ export abstract class DuckDBBindingsBase implements DuckDBBindings {
     public queriesInFlight(): boolean {
         return this.mod.ccall('duckdb_web_queries_in_flight', 'boolean', [], []);
     }
-    /** Mount the origin private file system, where the runtime has one */
-    public async mountOPFS(): Promise<void> {
+    /** Decide the availability of OPFS and mount it where it is granted and not disabled */
+    public async mountOPFS(disabled?: boolean): Promise<void> {
         if (this._runtime.mountOPFS) {
-            await this._runtime.mountOPFS();
+            await this._runtime.mountOPFS(disabled);
         }
     }
     /** Finish file operations that could only be completed asynchronously, called between queries */

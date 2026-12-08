@@ -42,9 +42,10 @@ export interface DuckDBOPFSConfig {
     fileHandling?: "auto" | "manual";
     /**
      * Open as if the browser refused OPFS (`navigator.storage.getDirectory()` rejected), even where it grants it:
-     * OPFS is not mounted, DuckDB's home directory is not opfs://home, and opening or registering `opfs://` files
-     * fails with "OPFS is disabled in the config". Under fileHandling 'auto', `opfs://` strings in the SQL are not
-     * registered. Like a refusal, it only applies to a worker that has not mounted OPFS for an earlier open.
+     * OPFS is not mounted, DuckDB's home directory is not opfs://home, and every use of an `opfs://` file — opening
+     * or attaching a database, registering a file, naming one in SQL — fails with "OPFS is disabled in the config
+     * (opfs.disabled)". Under fileHandling 'auto', `opfs://` strings in the SQL are not registered. Decided at each
+     * open, but it cannot unmount: a worker that mounted OPFS for an earlier open keeps it.
      */
     disabled?: boolean;
 }

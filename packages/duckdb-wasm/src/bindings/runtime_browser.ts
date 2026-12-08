@@ -52,6 +52,12 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
     _preparedHandles: Record<string, FileSystemSyncAccessHandle>;
     _opfsScratch: OPFSScratch | null;
     _opfsScratchMount: Promise<OPFSScratch> | null;
+    /** Decided at open: OPFS is mounted, or why it is not (the config disabled it, the browser refused it,
+     * the API is missing). 'unknown' before the first open */
+    _opfsAvailability: 'unknown' | 'mounted' | 'unsupported' | 'refused' | 'disabled';
+    /** The message the browser refused OPFS with */
+    _opfsRefusal: string | null;
+    opfsUnavailableReason(): string | null;
     _logger: Logger | null;
     /** OPFS files prepared ahead of queries, held open until dropped */
     _opfsPinned: Set<string>;
@@ -76,6 +82,8 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
     _preparedHandles: {} as any,
     _opfsScratch: null,
     _opfsScratchMount: null,
+    _opfsAvailability: 'unknown',
+    _opfsRefusal: null,
     _logger: null,
     _opfsPinned: new Set<string>(),
     _opfsOpen: new Map<string, number>(),
@@ -181,22 +189,48 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
             }
             BROWSER_RUNTIME._opfsScratch = await BROWSER_RUNTIME._opfsScratchMount;
         }
+        BROWSER_RUNTIME._opfsAvailability = 'mounted';
     },
-    /** Mount OPFS where the browser has it, DuckDB's home directory lives there */
-    async mountOPFS(): Promise<void> {
-        if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') {
+    /** Why OPFS is unavailable, null while it is mounted or not yet decided. Error messages lead with it:
+     * the synchronous file operations run long after the decision was made at open */
+    opfsUnavailableReason(): string | null {
+        switch (BROWSER_RUNTIME._opfsAvailability) {
+            case 'disabled':
+                return 'OPFS is disabled in the config (opfs.disabled)';
+            case 'refused':
+                return `the browser refused OPFS: ${BROWSER_RUNTIME._opfsRefusal}`;
+            case 'unsupported':
+                return 'OPFS is not supported in this environment (navigator.storage.getDirectory is missing)';
+            default:
+                return null;
+        }
+    },
+    /** Decide the availability of OPFS and mount it where it is granted, DuckDB's home directory lives there.
+     * Called at every open: the decision is per open, but a mount outlives it (files may be open in it) */
+    async mountOPFS(disabled?: boolean): Promise<void> {
+        if (BROWSER_RUNTIME._opfsScratch) {
+            // Mounted for an earlier open in this worker: OPFS stays in use
+            BROWSER_RUNTIME._opfsAvailability = 'mounted';
             return;
         }
-        if (!BROWSER_RUNTIME._opfsScratch) {
-            try {
-                await navigator.storage.getDirectory();
-            } catch (e: any) {
-                // The browser can refuse OPFS although it has the API (Firefox private browsing, storage access
-                // denied): the database opens without it, opfs:// paths fail when used. A mount that fails
-                // once OPFS is granted still fails the open
-                console.warn(`OPFS is not available, DuckDB opens without it: ${e?.message ?? e}`);
-                return;
-            }
+        if (disabled) {
+            BROWSER_RUNTIME._opfsAvailability = 'disabled';
+            return;
+        }
+        if (typeof navigator === 'undefined' || typeof navigator.storage?.getDirectory !== 'function') {
+            BROWSER_RUNTIME._opfsAvailability = 'unsupported';
+            return;
+        }
+        try {
+            await navigator.storage.getDirectory();
+        } catch (e: any) {
+            // The browser can refuse OPFS although it has the API (Firefox private browsing, WebKit ephemeral
+            // sessions, storage access denied): the database opens without it, opfs:// paths fail with the
+            // refusal. A mount that fails once OPFS is granted still fails the open
+            BROWSER_RUNTIME._opfsAvailability = 'refused';
+            BROWSER_RUNTIME._opfsRefusal = `${e?.message ?? e}`;
+            console.warn(`OPFS is not available, DuckDB opens without it: ${e?.message ?? e}`);
+            return;
         }
         await BROWSER_RUNTIME.assignOPFSRoot();
     },
@@ -243,6 +277,10 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
     ): Promise<PreparedDBFileHandle[]> {
         BROWSER_RUNTIME.debug('prepare', filePaths, mode);
         if (protocol === DuckDBDataProtocol.BROWSER_FSACCESS) {
+            const reason = BROWSER_RUNTIME.opfsUnavailableReason();
+            if (reason) {
+                throw new Error(`Cannot register ${filePaths.join(', ')}: ${reason}`);
+            }
             await BROWSER_RUNTIME.assignOPFSRoot();
             const scratch = BROWSER_RUNTIME._opfsScratch!;
             // Glob patterns stand for the files they match
@@ -278,6 +316,10 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
     /** Prepare a file handle that could only be acquired aschronously */
     async prepareDBFileHandle(dbPath: string, protocol: DuckDBDataProtocol): Promise<PreparedDBFileHandle[]> {
         if (protocol === DuckDBDataProtocol.BROWSER_FSACCESS && this.prepareFileHandles) {
+            const reason = BROWSER_RUNTIME.opfsUnavailableReason();
+            if (reason) {
+                throw new Error(`Cannot open ${dbPath}: ${reason}`);
+            }
             const filePaths = [dbPath, `${dbPath}.wal`, `${dbPath}.wal.checkpoint`, `${dbPath}.wal.recovery`];
             return this.prepareFileHandles(filePaths, protocol, 'write');
         }
@@ -567,7 +609,14 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                     const scratch = BROWSER_RUNTIME._opfsScratch;
                     if (!handle) {
                         if (!scratch) {
-                            throw new Error(`No OPFS access handle registered with name: ${file.fileName}`);
+                            // The reason OPFS is unavailable was decided at open, name it here: the engine
+                            // reaches this from any opfs:// path in SQL (ATTACH, read_csv, COPY, ...)
+                            const reason = BROWSER_RUNTIME.opfsUnavailableReason();
+                            throw new Error(
+                                reason
+                                    ? `Cannot open ${file.fileName}: ${reason}`
+                                    : `No OPFS access handle registered with name: ${file.fileName}`,
+                            );
                         }
                         // A file that does not exist is only created when asked for, a read probe must not bring
                         // it into existence
@@ -959,7 +1008,8 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
         BROWSER_RUNTIME.debug('create directory', path);
         if (path.startsWith(OPFS_PREFIX)) {
             if (!BROWSER_RUNTIME._opfsScratch) {
-                throw new Error(`Cannot create directory ${path}: OPFS is not mounted`);
+                const reason = BROWSER_RUNTIME.opfsUnavailableReason();
+                throw new Error(`Cannot create directory ${path}: ${reason ?? 'OPFS is not mounted'}`);
             }
             BROWSER_RUNTIME._opfsScratch.createDirectory(path);
         }
