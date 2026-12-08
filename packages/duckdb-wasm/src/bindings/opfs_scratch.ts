@@ -64,14 +64,23 @@ interface RealFile {
 
 export type OPFSAccessMode = 'read' | 'write';
 
+/** The read-only sync access handles: they cannot flush, flush() throws NoModificationAllowedError */
+const readOnlyHandles = new WeakSet<FileSystemSyncAccessHandle>();
+
+/** Was the handle opened read-only? */
+export function isReadOnlyHandle(handle: FileSystemSyncAccessHandle): boolean {
+    return readOnlyHandles.has(handle);
+}
+
 /** Open a sync access handle, read-only where the browser supports the mode (Chrome 121+) */
-async function createAccessHandle(
+export async function createAccessHandle(
     fileHandle: FileSystemFileHandle,
     mode: OPFSAccessMode,
 ): Promise<{ handle: FileSystemSyncAccessHandle; readOnly: boolean }> {
     if (mode === 'read') {
         try {
             const handle = await (fileHandle as any).createSyncAccessHandle({ mode: 'read-only' });
+            readOnlyHandles.add(handle);
             return { handle, readOnly: true };
         } catch (e: any) {
             // The mode option is unknown to this browser: an exclusive handle

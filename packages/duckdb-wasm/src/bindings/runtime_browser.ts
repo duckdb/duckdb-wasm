@@ -1,6 +1,6 @@
 import { StatusCode } from '../status';
 import { LogEvent, LogLevel, LogOrigin, LogTopic, Logger } from '../log';
-import { OPFSScratch, OPFS_PREFIX, OPFSAccessMode } from './opfs_scratch';
+import { OPFSScratch, OPFS_PREFIX, OPFSAccessMode, isReadOnlyHandle } from './opfs_scratch';
 import { JsBufferFile, JsBufferFileSystem } from './js_buffer_file';
 import { WorkerResponseType } from '../parallel/worker_request';
 import { addS3Headers, getHTTPUrl } from '../utils';
@@ -579,7 +579,10 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                         handle = scratch.open(file.fileName);
                         BROWSER_RUNTIME._files.set(file.fileName, handle);
                     }
-                    if (flags & FileFlags.FILE_FLAGS_WRITE && scratch?.isReadOnly(file.fileName)) {
+                    if (
+                        flags & FileFlags.FILE_FLAGS_WRITE &&
+                        (scratch?.isReadOnly(file.fileName) || isReadOnlyHandle(handle))
+                    ) {
                         throw new Error(
                             `${file.fileName} is open read-only, it was prepared for reading (other tabs may read it ` +
                                 `too); attach it or register it for writing`,
@@ -722,7 +725,8 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                     // already has nothing to flush
                     const handle: FileSystemSyncAccessHandle = BROWSER_RUNTIME._files?.get(file.fileName);
                     if (handle) {
-                        handle.flush();
+                        // A read-only handle has nothing to flush, and flush() throws on it
+                        if (!isReadOnlyHandle(handle)) handle.flush();
                         const open = BROWSER_RUNTIME._opfsOpen.get(file.fileName) ?? 0;
                         if (open > 0) BROWSER_RUNTIME._opfsOpen.set(file.fileName, open - 1);
                     }
@@ -747,7 +751,7 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                         // Real files are released, files in flight stay open until the checkpoint moved them
                         BROWSER_RUNTIME._opfsScratch.release(fileName);
                     } else {
-                        handle.flush();
+                        if (!isReadOnlyHandle(handle)) handle.flush();
                         handle.close();
                     }
                 } catch (e: any) {
