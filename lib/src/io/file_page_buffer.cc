@@ -683,24 +683,6 @@ void FilePageBuffer::DropDanglingFiles() {
     }
 }
 
-/// Flush a file at a path.
-void FilePageBuffer::FlushFile(std::string_view path) {
-    DEBUG_TRACE();
-    // We need to find the file first
-    auto dir_guard = Lock();
-    std::shared_ptr<FileRef> file_ref;
-    if (auto it = files_by_name.find(path); it != files_by_name.end()) {
-        file_ref = std::make_shared<FileRef>(*this, *files.at(it->second->file_id).get());
-    } else {
-        return;
-    }
-    dir_guard.unlock();
-
-    // Flush the file
-    auto file_guard = file_ref->Lock(Shared);
-    file_ref->Flush(file_guard);
-}
-
 /// Flush all files in the buffer
 void FilePageBuffer::FlushFiles() {
     // Collect files

@@ -220,8 +220,6 @@ class WebDB {
     web::Result<std::string> GetFileInfo(std::string_view file_name, uint32_t cache_epoch);
     /// Flush all file buffers
     void FlushFiles();
-    /// Flush file by path
-    void FlushFile(std::string_view path);
     /// Drop all files
     web::Status DropFiles();
     /// Drop a file
