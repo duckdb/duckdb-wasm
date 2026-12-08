@@ -33,6 +33,7 @@ const ROOT_DIR = 'duckdb';
 const FS_DIR = 'fs';
 const SCRATCH_DIR = 'scratch';
 const MANIFEST_NAME = 'manifest';
+const SCRATCH_MOUNT_LOCK = 'duckdb-wasm-opfs-scratch-mount';
 const POOL_PREFIX = 'pool-';
 const PATH_SEP_REGEX = /\/|\\/;
 
@@ -145,12 +146,21 @@ export class OPFSScratch {
         const duckdbDir = await root.getDirectoryHandle(ROOT_DIR, { create: true });
         const fsDir = await duckdbDir.getDirectoryHandle(FS_DIR, { create: true });
         const scratchRoot = await duckdbDir.getDirectoryHandle(SCRATCH_DIR, { create: true });
-        const uuid = crypto.randomUUID();
-        const scratchDir = await scratchRoot.getDirectoryHandle(uuid, { create: true });
-        const manifestFile = await scratchDir.getFileHandle(MANIFEST_NAME, { create: true });
-        const manifest = await manifestFile.createSyncAccessHandle();
-        const scratch = new OPFSScratch(root, fsDir, scratchDir, manifest, options);
-        await scratch.sweep(scratchRoot, uuid);
+        const initialize = async () => {
+            const uuid = crypto.randomUUID();
+            const scratchDir = await scratchRoot.getDirectoryHandle(uuid, { create: true });
+            const manifestFile = await scratchDir.getFileHandle(MANIFEST_NAME, { create: true });
+            const manifest = await manifestFile.createSyncAccessHandle();
+            const scratch = new OPFSScratch(root, fsDir, scratchDir, manifest, options);
+            await scratch.sweep(scratchRoot, uuid);
+            return scratch;
+        };
+        // Directory creation and sweep must not interleave across workers on the same origin:
+        // a visible manifest is not proof of a dead owner until its initial handle is acquired.
+        // Once acquired, the manifest handle protects this directory without holding the Web Lock.
+        const scratch = navigator.locks
+            ? await navigator.locks.request(SCRATCH_MOUNT_LOCK, initialize)
+            : await initialize();
         // Every real file is opened ahead of any query, DuckDB can then open them synchronously by name
         await scratch.scan(fsDir, OPFS_PREFIX);
         await scratch.replenish();
