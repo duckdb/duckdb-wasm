@@ -28,7 +28,7 @@ export interface DuckDBFilesystemConfig {
      */
     allowFullHTTPReads?: boolean;
     /**
-     * Force use of full HTTP reads, suppressing range requests.
+     * Force use of full HTTP reads, suppressing range requests. Defaults to false.
      */
     forceFullHTTPReads?: boolean;
 }
