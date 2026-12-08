@@ -48,12 +48,14 @@ export interface DuckDBBindings {
         handle: HandleType,
         protocol: DuckDBDataProtocol,
         directIO: boolean,
+        mode?: OPFSAccessMode,
     ): Promise<void>;
     prepareFileHandleAsync<HandleType>(
         name: string,
         handle: HandleType,
         protocol: DuckDBDataProtocol,
         directIO: boolean,
+        mode?: OPFSAccessMode,
     ): Promise<HandleType>;
     prepareFileHandle(path: string, protocol: DuckDBDataProtocol, mode?: OPFSAccessMode): Promise<string[]>;
     prepareDBFileHandle(path: string, protocol: DuckDBDataProtocol): Promise<void>;

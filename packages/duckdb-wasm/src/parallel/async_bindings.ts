@@ -597,18 +597,21 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         await this.postTask(task, [buffer.buffer]);
     }
 
-    /** Register a file handle. */
+    /** Register a file handle. An OPFS `FileSystemFileHandle` is opened for writing, which excludes every other tab
+     * and worker, unless `mode` is 'read': it then gets a read-only access handle that any number of them can hold on
+     * the same file (Chrome 121+; other browsers ignore the option and open an exclusive handle) */
     public async registerFileHandle<HandleType>(
         name: string,
         handle: HandleType,
         protocol: DuckDBDataProtocol,
         directIO: boolean,
+        mode: OPFSAccessMode = 'write',
     ): Promise<void> {
         const task = new WorkerTask<
             WorkerRequestType.REGISTER_FILE_HANDLE,
-            [string, any, DuckDBDataProtocol, boolean],
+            [string, any, DuckDBDataProtocol, boolean, OPFSAccessMode],
             null
-        >(WorkerRequestType.REGISTER_FILE_HANDLE, [name, handle, protocol, directIO]);
+        >(WorkerRequestType.REGISTER_FILE_HANDLE, [name, handle, protocol, directIO, mode]);
         await this.postTask(task, []);
     }
 
