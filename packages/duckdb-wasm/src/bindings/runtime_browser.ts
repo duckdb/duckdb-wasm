@@ -405,14 +405,17 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                             }
                             xhr.setRequestHeader('Range', `bytes=0-0`);
                             const response = sendBinaryXHR(xhr);
-                            let actualContentLength = null;
-                            try { actualContentLength = xhr.getResponseHeader('Content-Length'); } catch (e: any) {console.warn(`Failed to get Content-Length on request`);}
-                            const contentRange = actualContentLength?.split('/')[1];
-                            const contentLength2 = actualContentLength;
+                            let contentLength2 = null;
+                            try { contentLength2 = xhr.getResponseHeader('Content-Length'); } catch (e: any) {console.warn(`Failed to get Content-Length on request`);}
+                            let contentRange = null;
+                            try { contentRange = xhr.getResponseHeader('Content-Range'); } catch (e: any) {console.warn(`Failed to get Content-Range on request`);}
+                            // The probe's Content-Length is the one byte it returned; the file's total size is only
+                            // in Content-Range ("bytes 0-0/<total>"), whose total is "*" when the server does not know it
+                            const totalFromRange = contentRange?.match(/\/(\d+)\s*$/)?.[1];
 
                             let presumedLength = null;
-                            if (contentRange !== undefined) {
-                                presumedLength = contentRange;
+                            if (totalFromRange !== undefined) {
+                                presumedLength = totalFromRange;
                             } else if (!file.reliableHeadRequests) {
                                 // Send a dummy HEAD request with range protocol
                                 //          -> good IFF status is 206 and contentLenght is present
