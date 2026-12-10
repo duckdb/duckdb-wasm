@@ -383,8 +383,8 @@ build_loadable_threads:
 build_loadable_unsigned: build_loadable
         # need to propagate the unsigned flag
 
-# Everything shell/index.html loads: both Wasm variants with the local extension checkouts, the JavaScript package,
-# and that package bundled with apache-arrow, so that the page imports it without a bundler of its own
+# Everything shell/index.html loads from a build: both Wasm variants with the local extension checkouts, the JavaScript
+# package, and that package bundled with apache-arrow, so that the page imports it without a bundler of its own
 .PHONY: shell_build
 shell_build: build_loadable_threads build_loadable js_debug
 	mkdir -p build/shell

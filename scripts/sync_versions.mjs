@@ -6,6 +6,7 @@ const pkgPaths = [
     './packages/duckdb-wasm-app/package.json',
     './packages/duckdb-wasm/package.json',
     './packages/react-duckdb/package.json',
+    './packages/duckdb-wasm-shell-mini/package.json',
     './packages/benchmarks/package.json',
     './examples/esbuild-browser/package.json',
     './examples/esbuild-node/package.json',

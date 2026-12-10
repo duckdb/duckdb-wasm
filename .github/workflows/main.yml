@@ -1145,6 +1145,7 @@ jobs:
                   echo "${TAG}"
                   ./scripts/npm_publish_lib.sh
                   ./scripts/npm_publish_react.sh
+                  ./scripts/npm_publish_shell_mini.sh
 
             - name: Publish to NPM on tag
               env:
@@ -1154,6 +1155,7 @@ jobs:
                   echo "${TAG}"
                   ./scripts/npm_publish_lib.sh
                   ./scripts/npm_publish_react.sh
+                  ./scripts/npm_publish_shell_mini.sh
 
     merge_reports:
         name: Merge benchmark reports
