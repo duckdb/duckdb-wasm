@@ -194,17 +194,24 @@ export async function embed({ container, resolveDatabase }) {
     }
 
     let conn = null;
+    let state;
+    let done = 0;
     const history = [];
     let historyAt = 0;
 
-    function setState(state) {
-        container.dataset.state = state;
+    // The attributes only show the state: the host can write them, and a later embed() on the container replaces
+    // these elements and takes the attributes over
+    const current = () => out.parentNode === container;
+
+    function setState(next) {
+        state = next;
         input.readOnly = state !== 'ready';
+        if (current()) container.dataset.state = state;
     }
 
     async function submit() {
         const sql = input.value.trim();
-        if (!sql || container.dataset.state !== 'ready') return;
+        if (!sql || state !== 'ready') return;
         history.push(sql);
         historyAt = history.length;
         input.value = '';
@@ -224,7 +231,8 @@ export async function embed({ container, resolveDatabase }) {
                 print(String(error?.message ?? error), 'err');
             }
         }
-        container.dataset.done = String(Number(container.dataset.done) + 1);
+        done += 1;
+        if (current()) container.dataset.done = String(done);
         setState('ready');
     }
 
