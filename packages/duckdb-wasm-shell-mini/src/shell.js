@@ -94,7 +94,8 @@ function format(value, type) {
         if (!Number.isFinite(micros)) return String(value);
         const millis = Math.floor(micros / 1000);
         const iso = new Date(millis).toISOString();
-        if (name.startsWith('Date')) return iso.slice(0, 10);
+        // Only Date32 is a calendar date: with castTimestampToDate the library sends timestamps as Date64
+        if (name.startsWith('Date32')) return iso.slice(0, 10);
         const fraction = (iso.slice(20, 23) + pad(micros - millis * 1000, 3)).replace(/0+$/, '');
         const zone = name.includes(', ') ? '+00' : '';
         return `${iso.slice(0, 10)} ${iso.slice(11, 19)}${fraction ? '.' + fraction : ''}${zone}`;
