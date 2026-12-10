@@ -2,9 +2,10 @@
 //
 // It types statements at the prompt and reads what the page prints: a result, the platform, how dates, times,
 // intervals, decimals and nested values are shown, an SQL error, a dot command, and the settings behind
-// ?local-extensions. Each named extension has to load from build/extension_repository. A second shell, on a
-// database opened with castTimestampToDate, has to print a timestamp with its time. A response with an HTTP
-// error fails the check.
+// ?local-extensions. Each named extension has to load from build/extension_repository. A second shell, embedded
+// twice on one element and on a database opened with castTimestampToDate, has to stay ready when the first
+// embed() fails, run SQL after the page wrote data-state, and print a timestamp with its time. A response with
+// an HTTP error fails the check.
 //
 // Usage: node scripts/check_shell.cjs [--threads] [extension ...]
 //   --threads   open the page with ?threads and expect the wasm_threads bundle
@@ -152,12 +153,18 @@ async function main() {
             );
         }
 
-        // A host opens its own database, with query options that this page does not use
+        // A host opens its own database, with query options that this page does not use. An effect that runs
+        // twice calls embed() twice on one element, and the element is the host's to write to.
         const hosted = await page.evaluate(async () => {
             const duckdb = await import('./bundle/duckdb-browser.mjs');
             const { embed } = await import('./shell-mini/shell.js');
             const dist = name => new URL('./dist/' + name, location.href).href;
             const container = document.body.appendChild(document.createElement('div'));
+            let failFirst;
+            const first = embed({
+                container,
+                resolveDatabase: () => new Promise((_, reject) => (failFirst = reject)),
+            });
             await embed({
                 container,
                 resolveDatabase: async () => {
@@ -168,19 +175,28 @@ async function main() {
                     return db;
                 },
             });
+            failFirst(new Error('the first database failed'));
+            await first.catch(() => {});
+            const state = container.dataset.state;
+            container.dataset.state = 'open';
+
             const input = container.querySelector('.duckdb-shell-sql');
             input.value = "SELECT TIMESTAMP '2024-02-29 12:34:56.789' AS ts, DATE '2024-02-29' AS d";
             const done = new Promise(resolve =>
                 new MutationObserver(resolve).observe(container, { attributeFilter: ['data-done'] }),
             );
             input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-            await done;
-            return container.querySelector('.duckdb-shell-out').textContent;
+            // The shell empties the prompt when it takes the input
+            const taken = input.value === '';
+            if (taken) await done;
+            return { state, taken, text: container.querySelector('.duckdb-shell-out').textContent };
         });
+        expect('an embed() that a later one replaced leaves the shell ready', hosted.state === 'ready', hosted.state);
+        expect('the shell runs SQL after the page wrote data-state', hosted.taken, hosted.text);
         expect(
             'with castTimestampToDate a timestamp keeps its time and a date gets none',
-            hosted.includes('2024-02-29 12:34:56.789 ') && !hosted.includes('00:00:00'),
-            hosted,
+            hosted.text.includes('2024-02-29 12:34:56.789 ') && !hosted.text.includes('00:00:00'),
+            hosted.text,
         );
 
         expect('no request fails', httpErrors.length === 0, httpErrors.join('\n'));
