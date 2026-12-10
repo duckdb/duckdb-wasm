@@ -1,0 +1,34 @@
+{
+    "name": "@duckdb/duckdb-wasm-shell-mini",
+    "version": "1.11.0",
+    "description": "Embeddable SQL shell for DuckDB-Wasm",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/duckdb/duckdb-wasm.git"
+    },
+    "keywords": [
+        "sql",
+        "duckdb",
+        "relational",
+        "database",
+        "data",
+        "query",
+        "wasm",
+        "analytics",
+        "olap",
+        "shell"
+    ],
+    "type": "module",
+    "files": [
+        "src"
+    ],
+    "main": "src/shell.js",
+    "types": "src/shell.d.ts",
+    "exports": {
+        ".": {
+            "types": "./src/shell.d.ts",
+            "default": "./src/shell.js"
+        }
+    }
+}

@@ -32,9 +32,15 @@ JS_FILTER=
 
 EXTENSION_CACHE_DIR="${ROOT_DIR}/.ccache/extension"
 JSON_EXTENSION_CACHE_FILE="${EXTENSION_CACHE_DIR}/json"
-DUCKDB_HTTPFS_DIRECTORY?=
-DUCKDB_AWS_DIRECTORY?=
-DUCKDB_QUACK_DIRECTORY?=
+# Local extension checkouts to build, by name: EXTENSIONS="httpfs aws quack" takes ${EXTENSIONS_ROOT}/duckdb-<name>.
+# A DUCKDB_<NAME>_DIRECTORY variable names another path.
+EXTENSIONS?=
+EXTENSIONS_ROOT?=$(abspath ${ROOT_DIR}/..)
+$(if $(filter-out httpfs aws quack,${EXTENSIONS}),$(error EXTENSIONS takes httpfs, aws and quack, not: $(filter-out httpfs aws quack,${EXTENSIONS})))
+DUCKDB_HTTPFS_DIRECTORY?=$(if $(filter httpfs,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-httpfs)
+DUCKDB_AWS_DIRECTORY?=$(if $(filter aws,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-aws)
+DUCKDB_QUACK_DIRECTORY?=$(if $(filter quack,${EXTENSIONS}),${EXTENSIONS_ROOT}/duckdb-quack)
+LOCAL_EXTENSIONS=$(if ${DUCKDB_HTTPFS_DIRECTORY},httpfs) $(if ${DUCKDB_AWS_DIRECTORY},aws) $(if ${DUCKDB_QUACK_DIRECTORY},quack)
 VCPKG_TOOLCHAIN_PATH?=${HOME}/vcpkg/scripts/buildsystems/vcpkg.cmake
 
 cpp_lib: lib_tests
@@ -350,17 +356,6 @@ js_tests_node: js_debug build/data
 js_tests_node_debug: js_debug build/data
 	yarn workspace @duckdb/duckdb-wasm test:node:debug --filter=${JS_FILTER}
 
-wasmpack: yarn_install
-	yarn workspace @duckdb/duckdb-wasm-shell install:wasmpack
-
-.PHONY: shell
-shell: build/bootstrap js_debug
-	yarn workspace @duckdb/duckdb-wasm-shell build:debug
-
-.PHONY: shell_release
-shell_release: js_release
-	yarn workspace @duckdb/duckdb-wasm-shell build:release
-
 .PHONY: app_start
 app_start: yarn_install
 	yarn workspace @duckdb/duckdb-wasm-app start
@@ -370,7 +365,7 @@ app_start_corp:
 	yarn workspace @duckdb/duckdb-wasm-app start:corp
 
 .PHONY: app
-app: wasm wasmpack shell docs js_tests_release
+app: wasm build/bootstrap docs js_tests_release
 	yarn workspace @duckdb/duckdb-wasm-app build:release
 
 .PHONY: build_loadable build_loadable_threads
@@ -388,18 +383,24 @@ build_loadable_threads:
 build_loadable_unsigned: build_loadable
         # need to propagate the unsigned flag
 
-serve_loadable_base: wasmpack shell docs
-	yarn workspace @duckdb/duckdb-wasm-app build:release
-	cp -r build/extension_repository packages/duckdb-wasm-app/build/release/.
+# Everything shell/index.html loads from a build: both Wasm variants with the local extension checkouts, the JavaScript
+# package, and that package bundled with apache-arrow, so that the page imports it without a bundler of its own
+.PHONY: shell_build
+shell_build: build_loadable_threads build_loadable js_debug
+	mkdir -p build/shell
+	npx esbuild packages/duckdb-wasm/dist/duckdb-browser.mjs --bundle --format=esm --outfile=build/shell/duckdb-browser.mjs
 
-.PHONY: serve_base
-serve_base: build_loadable_threads build_loadable serve_loadable_base
-	npx http-server packages/duckdb-wasm-app/build/release -c-1 -o '/original.html?local-extensions' -a 127.0.0.1 -p "${PORT}"
+.PHONY: serve serve_threads
+serve: shell_build
+	python3 ${ROOT_DIR}/scripts/serve_shell.py --port "${PORT}" --open '/?local-extensions'
 
-# Cross-origin isolation is required for the wasm_threads bundle; http-server cannot send those headers.
-.PHONY: serve_threads
-serve_threads: build_loadable_threads build_loadable serve_loadable_base
-	python3 ${ROOT_DIR}/scripts/serve_coi.py packages/duckdb-wasm-app/build/release "${PORT}" --open
+serve_threads: shell_build
+	python3 ${ROOT_DIR}/scripts/serve_shell.py --port "${PORT}" --open '/?local-extensions&threads'
+
+.PHONY: shell_check
+shell_check: shell_build
+	node ${ROOT_DIR}/scripts/check_shell.cjs ${LOCAL_EXTENSIONS}
+	node ${ROOT_DIR}/scripts/check_shell.cjs --threads ${LOCAL_EXTENSIONS}
 
 .PHONY: app_server
 app_server:
@@ -417,7 +418,6 @@ clang_format:
 .PHONY: eslint
 eslint:
 	yarn workspace @duckdb/duckdb-wasm run lint
-	yarn workspace @duckdb/duckdb-wasm-shell run lint
 	yarn workspace @duckdb/benchmarks run lint
 
 # Install all yarn packages
@@ -451,7 +451,6 @@ compile_commands:
 clean:
 	rm -rf build
 	rm -rf target
-	cd packages/duckdb-wasm-shell && rm -rf node_modules
 	rm -rf packages/duckdb-wasm-app/build
 	rm -rf submodules/duckdb/build
 	rm -rf packages/duckdb-wasm/dist
