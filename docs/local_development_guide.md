@@ -68,9 +68,10 @@ PRAGMA platform;   -- wasm_eh or wasm_threads
 
 ## 4. Build and serve
 
-`shell/index.html` is a SQL shell for the engine built from this checkout: one
-HTML page that sends what you type to `AsyncDuckDB` and prints the result. It
-runs SQL only and has no dot commands.
+`shell/index.html` is a SQL shell for the engine built from this checkout. The
+page creates the `AsyncDuckDB` and embeds `@duckdb/duckdb-wasm-shell-mini` from
+`packages/duckdb-wasm-shell-mini`, which sends what you type to the database
+and prints the result. It runs SQL only and has no dot commands.
 
 | Target | What it does |
 | ------ | ------------ |
@@ -106,8 +107,9 @@ The URL selects the rest:
 | `/?local-extensions&threads` | `wasm_threads` | the same |
 
 The Make targets open the page with `?local-extensions`. An edit of
-`shell/index.html` shows after a reload. After a rebuild, close old tabs and
-open a fresh one, so that an old worker cannot reuse stale modules.
+`shell/index.html` or of `packages/duckdb-wasm-shell-mini/src/shell.js` shows
+after a reload. After a rebuild, close old tabs and open a fresh one, so that
+an old worker cannot reuse stale modules.
 
 To serve or check an existing build without rebuilding:
 

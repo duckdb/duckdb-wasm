@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "shell"
 ROUTES = {
+    "shell-mini": ROOT / "packages/duckdb-wasm-shell-mini/src",
     "bundle": ROOT / "build/shell",
     "dist": ROOT / "packages/duckdb-wasm/dist",
     "extension_repository": ROOT / "build/extension_repository",

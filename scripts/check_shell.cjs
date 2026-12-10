@@ -68,29 +68,33 @@ async function main() {
         page.on('pageerror', error => pageErrors.push(String(error)));
 
         await page.goto(`${url}/?local-extensions${threads ? '&threads' : ''}`);
-        await page.waitForFunction(() => ['ready', 'failed'].includes(document.body.dataset.state), {
+        await page.waitForFunction(() => ['ready', 'failed'].includes(document.getElementById('term').dataset.state), {
             timeout: 120000,
         });
-        const banner = await page.$eval('#out', out => out.textContent);
-        expect('the page starts DuckDB', (await page.$eval('body', body => body.dataset.state)) === 'ready', banner);
+        const banner = await page.$eval('.duckdb-shell-out', out => out.textContent);
+        expect('the page starts DuckDB', (await page.$eval('#term', term => term.dataset.state)) === 'ready', banner);
         if (failures.length > 0) return failures;
         expect(`the banner names ${platform}`, banner.includes(`(${platform})`), banner);
 
         // Returns what the statement printed below its echo, and whether any of it is an error line
         const run = async sql => {
             const before = await page.evaluate(() => ({
-                done: document.body.dataset.done,
-                lines: document.getElementById('out').childElementCount,
+                done: document.getElementById('term').dataset.done,
+                lines: document.querySelector('.duckdb-shell-out').childElementCount,
             }));
-            await page.$eval('#sql', (input, value) => (input.value = value), sql);
-            await page.focus('#sql');
+            await page.$eval('.duckdb-shell-sql', (input, value) => (input.value = value), sql);
+            await page.focus('.duckdb-shell-sql');
             await page.keyboard.press('Enter');
-            await page.waitForFunction(done => document.body.dataset.done !== done, { timeout: 120000 }, before.done);
+            await page.waitForFunction(
+                done => document.getElementById('term').dataset.done !== done,
+                { timeout: 120000 },
+                before.done,
+            );
             return page.evaluate(lines => {
-                const printed = [...document.getElementById('out').children].slice(lines + 1);
+                const printed = [...document.querySelector('.duckdb-shell-out').children].slice(lines + 1);
                 return {
                     text: printed.map(line => line.textContent).join(''),
-                    failed: printed.some(line => line.className === 'err'),
+                    failed: printed.some(line => line.className === 'duckdb-shell-err'),
                 };
             }, before.lines);
         };
