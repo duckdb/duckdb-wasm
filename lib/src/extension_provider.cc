@@ -224,6 +224,7 @@ bool WasmExtensionProvider::TryInitialLoad(DatabaseInstance& db, FileSystem& fs,
 
     result.filebase = extension_name;
     result.filename = url;
+    result.canonical_filename_path = url;
     result.lib_hdl = lib_hdl;
     result.abi_type = parsed_metadata.abi_type;
     result.duckdb_capi_version = parsed_metadata.duckdb_capi_version;
