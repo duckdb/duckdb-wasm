@@ -1,5 +1,5 @@
 import { DuckDBModule, PThread } from './duckdb_module';
-import { OPFSAccessMode } from './opfs_scratch';
+import { OPFSAccessMode, createAccessHandle } from './opfs_scratch';
 import { DuckDBConfig } from './config';
 import { Logger } from '../log';
 import { InstantiationProgress } from './progress';
@@ -572,12 +572,14 @@ export abstract class DuckDBBindingsBase implements DuckDBBindings {
         }
         throw new Error(`prepareDBFileHandle: unsupported protocol ${protocol}`);
     }
-    /** Prepare a file object URL */
+    /** Prepare a file object URL. With mode 'read', an OPFS file handle gets a read-only sync access handle, which
+     * other tabs and workers can hold on the same file at the same time (Chrome 121+, an exclusive handle elsewhere) */
     public async prepareFileHandleAsync<HandleType>(
         name: string,
         handle: HandleType,
         protocol: DuckDBDataProtocol,
         directIO: boolean,
+        mode: OPFSAccessMode = 'write',
     ): Promise<HandleType> {
         if (protocol === DuckDBDataProtocol.BROWSER_FSACCESS) {
             if (handle instanceof FileSystemSyncAccessHandle) {
@@ -586,7 +588,7 @@ export abstract class DuckDBBindingsBase implements DuckDBBindings {
                 // handle is an async handle, should convert to sync handle
                 const fileHandle: FileSystemFileHandle = handle as any;
                 try {
-                    handle = (await fileHandle.createSyncAccessHandle()) as any;
+                    handle = (await createAccessHandle(fileHandle, mode)).handle as any;
                 } catch (e: any) {
                     throw new Error(e.message + ':' + name);
                 }
@@ -595,7 +597,7 @@ export abstract class DuckDBBindingsBase implements DuckDBBindings {
                 try {
                     const opfsRoot = await navigator.storage.getDirectory();
                     const fileHandle = await opfsRoot.getFileHandle(name);
-                    handle = (await fileHandle.createSyncAccessHandle()) as any;
+                    handle = (await createAccessHandle(fileHandle, mode)).handle as any;
                 } catch (e: any) {
                     throw new Error(e.message + ':' + name);
                 }
@@ -609,8 +611,9 @@ export abstract class DuckDBBindingsBase implements DuckDBBindings {
         handle: HandleType,
         protocol: DuckDBDataProtocol,
         directIO: boolean,
+        mode: OPFSAccessMode = 'write',
     ): Promise<void> {
-        const handle_inner = await this.prepareFileHandleAsync(name, handle, protocol, directIO);
+        const handle_inner = await this.prepareFileHandleAsync(name, handle, protocol, directIO, mode);
         this.registerFileHandle(name, handle_inner, protocol, directIO);
     }
     /** Register a file object URL */

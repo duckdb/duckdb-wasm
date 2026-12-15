@@ -470,6 +470,48 @@ export function testOPFS(baseDir: string, bundle: () => DuckDBBundle): void {
             }
         });
 
+        it('Two instances read one registered file handle read-only', async () => {
+            const fileHandle = await getOpfsFileHandlerFromUrl({
+                url: `${baseDir}/tpch/0_01/parquet/lineitem.parquet`,
+                path: 'test.parquet',
+            });
+            // A second instance stands for another tab of the same origin
+            const db2 = new AsyncDuckDB(logger, new Worker(bundle().mainWorker!));
+            await db2.instantiate(bundle().mainModule, bundle().pthreadWorker);
+            await db2.open({});
+            const conn2 = await db2.connect();
+            try {
+                await db.registerFileHandle(
+                    'test.parquet',
+                    fileHandle,
+                    DuckDBDataProtocol.BROWSER_FSACCESS,
+                    true,
+                    'read',
+                );
+                // Before Chrome 121 the option is ignored: the first handle is exclusive, the second one fails
+                await db2.registerFileHandle(
+                    'test.parquet',
+                    fileHandle,
+                    DuckDBDataProtocol.BROWSER_FSACCESS,
+                    true,
+                    'read',
+                );
+                for (const c of [conn, conn2, conn]) {
+                    const count = await c.query(`SELECT count(*)::INTEGER AS cnt FROM read_parquet('test.parquet')`);
+                    expect(count.getChildAt(0)?.get(0)).toBeGreaterThan(60_000);
+                }
+
+                // Dropping closes the read-only handles: once both are gone, the file can be opened for writing
+                await db.dropFile('test.parquet');
+                await db2.dropFile('test.parquet');
+                const writer = await fileHandle.createWritable();
+                await writer.close();
+            } finally {
+                await conn2.close();
+                await db2.terminate();
+            }
+        });
+
         it('Persistent secrets live in opfs://home and are shared between instances', async () => {
             const home = await conn.query(`SELECT current_setting('home_directory') AS home`);
             expect(home.getChildAt(0)?.get(0)).toEqual('opfs://home');

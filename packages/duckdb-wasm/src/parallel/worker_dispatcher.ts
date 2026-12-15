@@ -379,6 +379,7 @@ export abstract class AsyncDuckDBDispatcher implements Logger {
                         request.data[1],
                         request.data[2],
                         request.data[3],
+                        request.data[4],
                     );
                     this.sendOK(request);
                     break;
