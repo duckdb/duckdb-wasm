@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Versus } from './pages/versus';
 import { Route, Routes, Navigate, BrowserRouter } from 'react-router-dom';
 import { NavBarContainer } from './components/navbar';
 import { DuckDBConnectionProvider, DuckDBPlatform, DuckDBProvider } from '@duckdb/react-duckdb';
@@ -8,7 +7,6 @@ import { DuckDBConnectionProvider, DuckDBPlatform, DuckDBProvider } from '@duckd
 import '../static/fonts/fonts.module.css';
 import './globals.css';
 import 'bootstrap/dist/css/bootstrap.min.css';
-import 'react-popper-tooltip/dist/styles.css';
 
 import * as duckdb from '@duckdb/duckdb-wasm';
 import duckdb_wasm_base from '@duckdb/duckdb-wasm/dist/duckdb-base.wasm';
@@ -30,7 +28,7 @@ const DUCKDB_BUNDLES: duckdb.DuckDBBundles = {
 };
 const logger = new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING);
 
-const paths = /(.*)(\/versus|\/docs\/.*|\/)$/;
+const paths = /(.*)(\/docs\/.*|\/)$/;
 const pathMatches = (window?.location?.pathname || '').match(paths);
 let basename = '/';
 if (pathMatches != null && pathMatches.length >= 2) {
@@ -45,13 +43,7 @@ root.render(
             <DuckDBConnectionProvider>
                 <BrowserRouter basename={basename}>
                     <Routes>
-                        <Route index element={<Navigate to="/versus" replace />} />
-                        <Route
-                            path="/versus"
-                            element={
-                                    <Versus />
-                            }
-                        />
+                        <Route index element={null} />
                         <Route path="*" element={<Navigate to="/" />} />
                     </Routes>
                 </BrowserRouter>
