@@ -107,6 +107,7 @@ to build and test both Wasm variants with static and loadable extensions.
 | -------------------------------------------------------- | :------------- | :--------- |
 | [duckdb_wasm](/lib)                                      | Wasm Library   | C++        |
 | [@duckdb/duckdb-wasm](/packages/duckdb-wasm)             | Typescript API | Typescript |
-| [@duckdb/duckdb-wasm-shell](/packages/duckdb-wasm-shell) | SQL Shell      | Rust       |
 | [@duckdb/duckdb-wasm-app](/packages/duckdb-wasm-app)     | GitHub Page    | Typescript |
 | [@duckdb/react-duckdb](/packages/react-duckdb)           | React Hooks    | Typescript |
+| [@duckdb/duckdb-wasm-shell-mini](/packages/duckdb-wasm-shell-mini) | Embeddable SQL Shell | JavaScript |
+| [shell](/shell)                                          | SQL Shell      | HTML       |
