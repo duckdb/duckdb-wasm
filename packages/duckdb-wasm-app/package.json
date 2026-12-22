@@ -19,7 +19,7 @@
     },
     "dependencies": {
         "@duckdb/duckdb-wasm": "file:../duckdb-wasm",
-        "apache-arrow": "^17.0.0",
+        "apache-arrow": "^21.1.0",
         "bootstrap": "^5.3.3",
         "classnames": "^2.5.1",
         "framer-motion": "^11.0.3",

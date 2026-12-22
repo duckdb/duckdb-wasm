@@ -83,7 +83,8 @@ const FULLY_IMPLEMENTED_ANSWER_MAP: AnswerObjectType = {
     // Note that we multiply by thousand (and add 999 for the max) because the value returned by DuckDB is in microseconds,
     // whereas the Date object is in milliseconds.
     time: [BigInt(0), BigInt(new Date('1970-01-01T23:59:59.999+00:00').valueOf()) * BigInt(1000) + BigInt(1000), null],
-    interval: [new Int32Array([0, 0]), new Int32Array([0, 0]), null],
+    // MONTH_DAY_NANO stores months, days and the low/high words of the nanoseconds.
+    interval: [new Int32Array([0, 0, 0, 0]), new Int32Array([999, 999, -727380968, 232]), null],
 
     float: [-3.4028234663852886e38, 3.4028234663852886e38, null],
     double: [-1.7976931348623157e308, 1.7976931348623157e308, null],
@@ -207,6 +208,17 @@ export function testAllTypes(db: () => duckdb.DuckDBBindings): void {
         db().dropFiles();
     });
     describe('Test All Types', () => {
+        it('preserves months, days and nanoseconds across interval rows', () => {
+            conn = db().connect();
+            const result = conn.query(`
+                SELECT INTERVAL 3 MONTH + INTERVAL 1 DAY + INTERVAL 5 SECOND AS duration
+                UNION ALL SELECT INTERVAL 90 MINUTE
+            `);
+            const durations = result.getChildAt(0)!;
+            expect(durations.get(0)).toEqual(new Int32Array([3, 1, 705032704, 1]));
+            expect(durations.get(1)).toEqual(new Int32Array([0, 0, 1226108928, 1257]));
+        });
+
         for (const test of ALL_TYPES_TEST) {
             it(test.name, () => {
                 if (test.queryConfig) db().open({ query: test.queryConfig });
