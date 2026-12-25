@@ -42,10 +42,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
     protected readonly _logger: Logger;
     /** The worker */
     protected _worker: Worker | null = null;
-    /** The promise for the worker shutdown */
-    protected _workerShutdownPromise: Promise<null> | null = null;
-    /** Make the worker as terminated */
-    protected _workerShutdownResolver: (value: PromiseLike<null> | null) => void = () => {};
 
     /** The next message id */
     protected _nextMessageId = 0;
@@ -78,11 +74,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         this._worker.addEventListener('message', this._onMessageHandler);
         this._worker.addEventListener('error', this._onErrorHandler);
         this._worker.addEventListener('close', this._onCloseHandler);
-        this._workerShutdownPromise = new Promise<null>(
-            (resolve: (value: PromiseLike<null> | null) => void, _reject: (reason?: void) => void) => {
-                this._workerShutdownResolver = resolve;
-            },
-        );
     }
 
     /** Detach from worker */
@@ -92,19 +83,14 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         this._worker.removeEventListener('error', this._onErrorHandler);
         this._worker.removeEventListener('close', this._onCloseHandler);
         this._worker = null;
-        this._workerShutdownResolver(null);
-        this._workerShutdownPromise = null;
-        this._workerShutdownResolver = () => {};
     }
 
     /** Kill the worker */
     public async terminate(): Promise<void> {
         if (!this._worker) return;
         this._worker.terminate();
-        //await this._workerShutdownPromise; TODO deadlocking in karma?
+        // TODO wait for the worker to exit, deadlocking in karma?
         this._worker = null;
-        this._workerShutdownPromise = null;
-        this._workerShutdownResolver = () => {};
     }
 
     /** Post a task */
@@ -285,7 +271,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
                 }
                 break;
             case WorkerRequestType.CANCEL_PENDING_QUERY:
-                this._onInstantiationProgress = [];
                 if (response.type == WorkerResponseType.SUCCESS) {
                     task.promiseResolver(response.data);
                     return;
@@ -326,7 +311,6 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
 
     /** The worker was closed */
     protected onClose(): void {
-        this._workerShutdownResolver(null);
         if (this._pendingRequests.size != 0) {
             const message = `worker terminated with ${this._pendingRequests.size} pending requests`;
             console.warn(message);
@@ -587,16 +571,8 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
         await this.postTask(task);
     }
 
-    /** Register an empty file buffer. */
-    public async registerEmptyFileBuffer(name: string): Promise<void> {
-        /*
-        const task = new WorkerTask<WorkerRequestType.REGISTER_FILE_BUFFER, [string, Uint8Array], null>(
-            WorkerRequestType.REGISTER_FILE_BUFFER,
-            [name, new Uint8Array()],
-        );
-        await this.postTask(task);
-*/
-    }
+    /** Does nothing. Kept for callers that register an empty buffer before they write a file. */
+    public async registerEmptyFileBuffer(name: string): Promise<void> {}
 
     /** Register a file buffer. */
     public async registerFileBuffer(name: string, buffer: Uint8Array): Promise<void> {
@@ -625,6 +601,9 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
     /** Prepare an opfs:// file (or the files a glob pattern matches) for the next queries, returns their names.
      * Registered files are held open until they are dropped, for writing unless `mode` is 'read' */
     public async registerOPFSFileName(name: string, mode: OPFSAccessMode = 'write'): Promise<string[]> {
+        if (this._config.opfs?.disabled) {
+            throw new Error(`Cannot register ${name}: OPFS is disabled in the config (opfs.disabled)`);
+        }
         const task = new WorkerTask<WorkerRequestType.REGISTER_OPFS_FILE_NAME, [string, OPFSAccessMode], string[]>(
             WorkerRequestType.REGISTER_OPFS_FILE_NAME,
             [name, mode],
@@ -725,9 +704,9 @@ export class AsyncDuckDB implements AsyncDuckDBBindings {
     }
 
     /** opfs:// files named in SQL are prepared ahead of the query when the config asks for it, whether the
-     * database itself lives in OPFS or not */
+     * database itself lives in OPFS or not. Not with OPFS disabled: an opfs:// string in the SQL can be data */
     private shouldOPFSFileHandling(): boolean {
-        return this.config.opfs?.fileHandling == 'auto';
+        return this.config.opfs?.fileHandling == 'auto' && !this.config.opfs?.disabled;
     }
 
     private async registerOPFSFileFromSQL(text: string) {

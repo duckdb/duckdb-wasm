@@ -358,8 +358,6 @@ class FilePageBuffer {
                                       optional_ptr<FileOpener> opener = nullptr);
     /// Is buffered
     bool BuffersFile(std::string_view path);
-    /// Flush file matching name to disk
-    void FlushFile(std::string_view path);
     /// Flush all outstanding frames to disk
     void FlushFiles();
     /// Try to drop a specific file

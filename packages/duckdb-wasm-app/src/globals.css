@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;700&display=swap');
-
 :root {
     --border_radius: 0px;
     --border_color: rgb(220, 220, 220);
@@ -37,26 +35,4 @@
 }
 .nav-link.active {
     color: black !important;
-}
-
-.xterm .xterm-viewport {
-    background-color: transparent;
-    overflow-y: scroll;
-    cursor: default;
-    position: absolute;
-    right: 0;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    scrollbar-color: white #333;
-    scrollbar-width: thin;
-}
-
-.xterm-viewport::-webkit-scrollbar {
-    background-color: #333;
-    width: 5px;
-}
-
-.xterm-viewport::-webkit-scrollbar-thumb {
-    background: white;
 }
