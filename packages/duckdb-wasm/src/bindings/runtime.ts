@@ -85,6 +85,7 @@ export interface DuckDBFileInfo {
     fileName: string;
     dataProtocol: DuckDBDataProtocol;
     dataUrl: string | null;
+    fileSize?: number;
     reliableHeadRequests?: boolean;
     allowFullHttpReads?: boolean;
     forceFullHttpReads?: boolean;

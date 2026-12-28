@@ -45,6 +45,148 @@ function sendBinaryXHR(xhr: XMLHttpRequest): Uint8Array {
     return result;
 }
 
+interface ParsedContentRange {
+    start: number;
+    end: number;
+    total: number | null;
+}
+
+function getResponseHeaderSafe(xhr: XMLHttpRequest, name: string): string | null {
+    try {
+        return xhr.getResponseHeader(name);
+    } catch (_e: any) {
+        return null;
+    }
+}
+
+function parseContentRange(raw: string | null): ParsedContentRange | null | 'invalid' {
+    if (raw === null) {
+        return null;
+    }
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+        return null;
+    }
+    const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(trimmed);
+    if (!match) {
+        return 'invalid';
+    }
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    const total = match[3] === '*' ? null : Number(match[3]);
+    if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        end < start ||
+        (total !== null && (!Number.isSafeInteger(total) || total <= end))
+    ) {
+        return 'invalid';
+    }
+    return { start, end, total };
+}
+
+function validateRangeResponse(
+    status: number,
+    response: Uint8Array,
+    rawContentRange: string | null,
+    rawContentLength: string | null,
+    location: number,
+    expectedBytes: number,
+    knownSize: number | undefined,
+): { ok: true; data: Uint8Array; fullResponseFallback: boolean } | { ok: false; reason: string } {
+    if (status === 206) {
+        const cr = parseContentRange(rawContentRange);
+        if (cr === 'invalid') {
+            return { ok: false, reason: `invalid Content-Range "${rawContentRange}"` };
+        }
+        if (cr !== null) {
+            if (cr.start !== location) {
+                return {
+                    ok: false,
+                    reason: `Content-Range start ${cr.start} does not match requested offset ${location} ("${rawContentRange}")`,
+                };
+            }
+            const rangeLength = cr.end - cr.start + 1;
+            if (response.byteLength !== rangeLength) {
+                return {
+                    ok: false,
+                    reason: `HTTP 206 body length ${response.byteLength} does not match Content-Range length ${rangeLength} ("${rawContentRange}")`,
+                };
+            }
+            const minExpected =
+                knownSize !== undefined
+                    ? expectedBytes
+                    : cr.total !== null
+                      ? Math.min(expectedBytes, cr.total - location)
+                      : expectedBytes;
+            if (rangeLength < minExpected) {
+                return {
+                    ok: false,
+                    reason: `HTTP 206 returned ${rangeLength} bytes, expected at least ${minExpected} ("${rawContentRange}")`,
+                };
+            }
+            return {
+                ok: true,
+                data: response.subarray(0, Math.min(response.byteLength, minExpected)),
+                fullResponseFallback: false,
+            };
+        }
+        // Content-Range omitted or hidden by CORS: require full expectedBytes body.
+        if (response.byteLength < expectedBytes) {
+            return {
+                ok: false,
+                reason: `HTTP 206 returned ${response.byteLength} bytes, expected ${expectedBytes} (Content-Range unavailable)`,
+            };
+        }
+        return {
+            ok: true,
+            data: response.subarray(0, expectedBytes),
+            fullResponseFallback: false,
+        };
+    }
+
+    // status === 200
+    if (location === 0 && response.byteLength === expectedBytes) {
+        return { ok: true, data: response, fullResponseFallback: false };
+    }
+    if (knownSize !== undefined) {
+        const requiredEnd = location + expectedBytes;
+        if (response.byteLength < requiredEnd) {
+            return {
+                ok: false,
+                reason: `HTTP 200 fallback body length ${response.byteLength} is shorter than required end offset ${requiredEnd}`,
+            };
+        }
+        return {
+            ok: true,
+            data: response.subarray(location, requiredEnd),
+            fullResponseFallback: true,
+        };
+    }
+    if (response.byteLength <= location) {
+        return {
+            ok: false,
+            reason: `HTTP 200 fallback body length ${response.byteLength} does not cover offset ${location}`,
+        };
+    }
+    if (
+        rawContentLength !== null &&
+        /^\d+$/.test(rawContentLength.trim()) &&
+        response.byteLength < Number(rawContentLength)
+    ) {
+        return {
+            ok: false,
+            reason: `HTTP 200 fallback body length ${response.byteLength} is shorter than Content-Length ${rawContentLength}`,
+        };
+    }
+    const available = Math.min(response.byteLength - location, expectedBytes);
+    return {
+        ok: true,
+        data: response.subarray(location, location + available),
+        fullResponseFallback: true,
+    };
+}
+
 export const BROWSER_RUNTIME: DuckDBRuntime & {
     _files: Map<string, any>;
     _fileInfoCache: Map<number, DuckDBFileInfo>;
@@ -397,8 +539,12 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                             try { contentLength = xhr.getResponseHeader('Content-Length'); } catch (e: any) {console.warn(`Failed to get Content-Length on request`);}
                             fetchWhole = contentLength !== null && xhr.status == 206 && readWhole(xhr, contentLength);
                             if (contentLength !== null && xhr.status == 206 && !fetchWhole) {
+                                const fileSize = +contentLength;
+                                if (Number.isFinite(fileSize) && fileSize >= 0) {
+                                    file.fileSize = fileSize;
+                                }
                                 const result = (mod._malloc(3 * 8) >>> 0);
-                                mod.HEAPF64[(result >>> 3) + 0] = +contentLength;
+                                mod.HEAPF64[(result >>> 3) + 0] = fileSize;
                                 mod.HEAPF64[(result >>> 3) + 1] = 0;
                                 let modification_time = 0;
                                 try { modification_time = new Date(xhr.getResponseHeader('Last-Modified')??"").getTime() / 1000; } catch (e: any) {console.warn(`Failed to get Last-Modified on request`);}
@@ -465,8 +611,12 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                                 presumedLength !== null &&
                                 !readWhole(xhr, presumedLength)
                             ) {
+                                const fileSize = +presumedLength;
+                                if (Number.isFinite(fileSize) && fileSize >= 0) {
+                                    file.fileSize = fileSize;
+                                }
                                 const result = (mod._malloc(3 * 8) >>> 0);
-                                mod.HEAPF64[(result >>> 3) + 0] = +presumedLength;
+                                mod.HEAPF64[(result >>> 3) + 0] = fileSize;
                                 mod.HEAPF64[(result >>> 3) + 1] = 0;
                                 let modification_time = 0;
                                 try { modification_time = new Date(xhr.getResponseHeader('Last-Modified')??"").getTime() / 1000; } catch (e: any) {console.warn(`Failed to get Last-Modified on request`);}
@@ -797,7 +947,7 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
         return 0;
     },
     readFile(mod: DuckDBModule, fileId: number, buf: number, bytes: number, location: number) {
-        if (bytes == 0) {
+        if (bytes <= 0) {
             // Be robust to empty reads
             return 0;
         }
@@ -811,41 +961,82 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                     if (!file.dataUrl) {
                         throw new Error(`Missing data URL for file ${fileId}`);
                     }
+                    const knownSize =
+                        typeof file.fileSize === 'number' && Number.isFinite(file.fileSize) && file.fileSize >= 0
+                            ? file.fileSize
+                            : undefined;
+                    if (knownSize !== undefined && location >= knownSize) {
+                        return 0;
+                    }
+                    const expectedBytes = knownSize !== undefined ? Math.min(bytes, knownSize - location) : bytes;
+                    const rangeHeader = `bytes=${location}-${location + expectedBytes - 1}`;
                     try {
-                        const xhr = new XMLHttpRequest();
-                        if (file.dataProtocol == DuckDBDataProtocol.S3) {
-                            xhr.open('GET', getHTTPUrl(file?.s3Config, file.dataUrl!), false);
-                            addS3Headers(xhr, file?.s3Config, file.dataUrl!, 'GET');
-                        } else {
-                            xhr.open('GET', file.dataUrl!, false);
-                        }
-                        xhr.setRequestHeader('Range', `bytes=${location}-${location + bytes - 1}`);
-                        const response = sendBinaryXHR(xhr);
-                        if (
-                            xhr.status == 206 /* Partial content */ ||
-                            (xhr.status == 200 && bytes == response.byteLength && location == 0)
-                        ) {
-                            const src = response.subarray(0, Math.min(response.byteLength, bytes));
-                            mod.HEAPU8.set(src, buf);
-                            return src.byteLength;
-                        } else if (xhr.status == 200) {
-                            // TODO: here we are actually throwing away all non-relevant bytes, but this is still better than failing
-                            //       proper solution would require notifying duckdb-wasm cache, while we are piggybackign on browser cache
-                            console.warn(
-                                `Range request for ${file.dataUrl} did not return a partial response: ${xhr.status} "${xhr.statusText}"`,
+                        let firstFailureReason: string | null = null;
+                        for (let attempt = 0; attempt < 2; attempt++) {
+                            const xhr = new XMLHttpRequest();
+                            if (file.dataProtocol == DuckDBDataProtocol.S3) {
+                                xhr.open('GET', getHTTPUrl(file?.s3Config, file.dataUrl!), false);
+                                addS3Headers(xhr, file?.s3Config, file.dataUrl!, 'GET');
+                            } else {
+                                xhr.open('GET', file.dataUrl!, false);
+                            }
+                            xhr.setRequestHeader('Range', rangeHeader);
+                            if (attempt > 0) {
+                                xhr.setRequestHeader('Cache-Control', 'no-cache');
+                            }
+                            let response: Uint8Array;
+                            try {
+                                response = sendBinaryXHR(xhr);
+                            } catch (sendErr: any) {
+                                if (attempt > 0) {
+                                    throw new Error(
+                                        `Range request for ${file.dataUrl} (${rangeHeader}) failed: ${firstFailureReason}; cache-bypass retry failed: ${sendErr}`,
+                                    );
+                                }
+                                throw sendErr;
+                            }
+                            if (xhr.status !== 206 && xhr.status !== 200) {
+                                if (attempt > 0) {
+                                    throw new Error(
+                                        `Range request for ${file.dataUrl} (${rangeHeader}) failed: initial (${firstFailureReason}), cache-bypass retry returned non-success status: ${xhr.status} "${xhr.statusText}"`,
+                                    );
+                                }
+                                throw new Error(
+                                    `Range request for ${file.dataUrl} did returned non-success status: ${xhr.status} "${xhr.statusText}"`,
+                                );
+                            }
+                            const validated = validateRangeResponse(
+                                xhr.status,
+                                response,
+                                getResponseHeaderSafe(xhr, 'Content-Range'),
+                                getResponseHeaderSafe(xhr, 'Content-Length'),
+                                location,
+                                expectedBytes,
+                                knownSize,
                             );
-                            const src = new Uint8Array(
-                                response.buffer,
-                                response.byteOffset + location,
-                                Math.min(response.byteLength - location, bytes),
-                            );
-                            mod.HEAPU8.set(src, buf);
-                            return src.byteLength;
-                        } else {
+                            if (validated.ok) {
+                                if (validated.fullResponseFallback) {
+                                    // TODO: here we are actually throwing away all non-relevant bytes, but this is still better than failing
+                                    //       proper solution would require notifying duckdb-wasm cache, while we are piggybackign on browser cache
+                                    console.warn(
+                                        `Range request for ${file.dataUrl} did not return a partial response: ${xhr.status} "${xhr.statusText}"`,
+                                    );
+                                }
+                                mod.HEAPU8.set(validated.data, buf);
+                                return validated.data.byteLength;
+                            }
+                            if (attempt === 0) {
+                                firstFailureReason = validated.reason;
+                                console.warn(
+                                    `Range request for ${file.dataUrl} (${rangeHeader}) returned invalid response (${validated.reason}); retrying once with Cache-Control: no-cache`,
+                                );
+                                continue;
+                            }
                             throw new Error(
-                                `Range request for ${file.dataUrl} did returned non-success status: ${xhr.status} "${xhr.statusText}"`,
+                                `Range request for ${file.dataUrl} (${rangeHeader}) returned invalid response after cache-bypass retry: initial (${firstFailureReason}), retry (${validated.reason})`,
                             );
                         }
+                        throw new Error(`Range request for ${file.dataUrl} (${rangeHeader}) exhausted retries`);
                     } catch (e) {
                         console.log(e);
                         throw new Error(`Range request for ${file.dataUrl} failed with error: ${e}"`);
