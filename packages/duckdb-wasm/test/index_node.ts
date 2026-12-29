@@ -96,6 +96,7 @@ import { longQueries } from './long_queries.test';
 import { testRegressionAsync } from './regression';
 import { testFTS } from './fts.test';
 import { testPivot } from './pivot.test';
+import { testQueryResults } from './query_results.test';
 import { testSpill } from './spill.test';
 import { testJsBufferFile } from './js_buffer_file.test';
 
@@ -123,3 +124,4 @@ testTokenization(() => db!);
 testTokenizationAsync(() => adb!);
 testFTS(() => db!);
 testPivot(() => db!, { skipValuesCheck: true });
+testQueryResults(() => db!);

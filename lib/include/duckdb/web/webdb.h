@@ -6,6 +6,7 @@
 #include <duckdb/main/query_result.hpp>
 #include <duckdb/main/query_result_stream.hpp>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,9 +26,14 @@
 #include "duckdb/web/io/web_filesystem.h"
 #include "duckdb/web/status.h"
 #include "duckdb/web/udf.h"
+#include "duckdb_cpp.hpp"
 #include "nonstd/span.h"
 
 namespace duckdb {
+namespace capiv2 {
+class CV2Connection;
+}  // namespace capiv2
+
 namespace web {
 
 struct DuckDBWasmResultsWrapper {
@@ -55,8 +61,10 @@ class WebDB {
        protected:
         /// The webdb
         WebDB& webdb_;
-        /// The connection
-        duckdb::Connection connection_;
+        /// The session. Declared before the results and statements that run on it, so it is destroyed after them
+        std::unique_ptr<capiv2::CV2Connection> connection_v2_;
+        /// The C API v2 view of the session, for ported code
+        cxx::Connection cxx_;
 
         /// The statements extracted from the text passed to PendingQuery
         std::vector<duckdb::unique_ptr<duckdb::SQLStatement>> current_pending_statements_;
@@ -77,8 +85,16 @@ class WebDB {
         /// The IPC writer of the current streamed result (if any)
         std::unique_ptr<ArrowIPCWriter> current_ipc_writer_ = nullptr;
 
+        /// A prepared statement, in both views of the session until SendPreparedStatement is ported
+        struct Prepared {
+            std::string text;
+            /// Empty if the text has NUL bytes, which only the legacy view accepts
+            std::optional<cxx::PreparedStatement> statement;
+            /// Prepared when SendPreparedStatement first needs it, or at once if `statement` is empty
+            duckdb::unique_ptr<duckdb::PreparedStatement> legacy;
+        };
         /// The currently active prepared statements
-        std::unordered_map<size_t, duckdb::unique_ptr<duckdb::PreparedStatement>> prepared_statements_ = {};
+        std::unordered_map<size_t, Prepared> prepared_statements_ = {};
         /// The next prepared statement id
         size_t next_prepared_statement_id_ = 0;
         /// The current arrow ipc input stream
@@ -88,12 +104,24 @@ class WebDB {
         /// The number of buffered bytes already known to hold complete messages
         size_t arrow_ipc_stream_scanned_ = 0;
 
+        /// The legacy view of the session, TO BE DEPRECATED: for code that is not ported yet
+        duckdb::Connection& GetConnection();
+        // RunQuery for text with NUL bytes or without a statement, and while a result is open. The C API v2 handles
+        // these differently
+        web::Result<std::shared_ptr<web::Buffer>> RunQueryLegacy(std::string_view text);
+        // `chunk` is the first chunk of the result, already fetched
+        web::Result<std::shared_ptr<web::Buffer>> SerializeResult(cxx::QueryResult& result, cxx::DataChunk chunk);
+        // SerializeResult with ArrowIPCWriter, which ignores the Arrow settings of the session
+        web::Result<std::shared_ptr<web::Buffer>> SerializeResultLegacy(cxx::QueryResult& result,
+                                                                        const cxx::Schema& schema,
+                                                                        cxx::DataChunk chunk);
+        void ResetCurrentResults();
         // Fully materialize a given result set and return it as an Arrow Buffer
         web::Result<std::shared_ptr<web::Buffer>> MaterializeQueryResult(
             duckdb::unique_ptr<duckdb::QueryResult> result);
         // Setup streaming of a result set and return the schema as an Arrow Buffer
         web::Result<std::shared_ptr<web::Buffer>> StreamQueryResult(duckdb::unique_ptr<duckdb::QueryResult> result);
-        // Execute a prepared statement by setting up all arguments and returning the query result
+        // Execute the legacy view of a prepared statement by setting up all arguments and returning the query result
         web::Result<duckdb::unique_ptr<duckdb::QueryResult>> ExecutePreparedStatement(size_t statement_id,
                                                                                       std::string_view args_json,
                                                                                       bool allow_stream_result);
@@ -110,7 +138,7 @@ class WebDB {
         ~Connection();
 
         /// Get a connection
-        auto& connection() { return connection_; }
+        duckdb::Connection& connection() { return GetConnection(); }
         /// Get the filesystem
         duckdb::FileSystem& filesystem();
 

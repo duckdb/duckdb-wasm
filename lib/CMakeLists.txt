@@ -221,6 +221,8 @@ include_directories("${CMAKE_SOURCE_DIR}/include" "${DUCKDB_UTF8PROC_INCLUDE_DIR
 add_library(
   duckdb_web
   ${CMAKE_SOURCE_DIR}/src/arrow_insert_options.cc
+  ${CMAKE_SOURCE_DIR}/src/arrow_ipc_encoder.cc
+  ${CMAKE_SOURCE_DIR}/src/arrow_ipc_exporter.cc
   ${CMAKE_SOURCE_DIR}/src/arrow_ipc_writer.cc
   ${CMAKE_SOURCE_DIR}/src/config.cc
   ${CMAKE_SOURCE_DIR}/src/csv_insert_options.cc
@@ -256,7 +258,7 @@ if (DUCKDB_WASM_LOADABLE_EXTENSIONS)
   set(DUCKDB_WEB_JSON "")
 
   target_sources(duckdb_web PRIVATE ${CMAKE_SOURCE_DIR}/src/extension_provider.cc)
-  target_link_libraries(duckdb_web duckdb duckdb_nanoarrow rapidjson ${THREAD_LIBS})
+  target_link_libraries(duckdb_web duckdb duckdb_cpp_api duckdb_nanoarrow rapidjson ${THREAD_LIBS})
 else()
   add_library(
     duckdb_web_parquet
@@ -279,7 +281,7 @@ else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DDUCKDB_TPCH_EXTENSION")
   endif()
 
-  target_link_libraries(duckdb_web duckdb duckdb_web_parquet ${DUCKDB_WEB_JSON} ${DUCKDB_WEB_TPCH} duckdb_nanoarrow rapidjson ${THREAD_LIBS})
+  target_link_libraries(duckdb_web duckdb duckdb_cpp_api duckdb_web_parquet ${DUCKDB_WEB_JSON} ${DUCKDB_WEB_TPCH} duckdb_nanoarrow rapidjson ${THREAD_LIBS})
   target_link_libraries(duckdb_web_parquet duckdb duckdb_parquet)
   target_link_libraries(duckdb_web_json duckdb duckdb_json)
 endif()

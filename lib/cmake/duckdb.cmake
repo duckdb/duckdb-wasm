@@ -72,6 +72,7 @@ ExternalProject_Add(
              -DSMALLER_BINARY_EXCEPT=between_select
   BUILD_BYPRODUCTS
     <INSTALL_DIR>/lib/libduckdb_static.a
+    <INSTALL_DIR>/lib/libduckdb_cpp_api.a
     <INSTALL_DIR>/lib/libduckdb_fmt.a
     <INSTALL_DIR>/lib/libduckdb_utf8proc.a
     <INSTALL_DIR>/lib/libduckdb_fastpforlib.a
@@ -121,6 +122,12 @@ target_include_directories(
   INTERFACE ${DUCKDB_SOURCE_DIR}/third_party/thrift
   INTERFACE ${DUCKDB_SOURCE_DIR}/third_party/zstd)
 
+# DuckDB's C++ API over the C API v2. Its headers are not installed
+add_library(duckdb_cpp_api STATIC IMPORTED)
+set_property(TARGET duckdb_cpp_api PROPERTY IMPORTED_LOCATION ${install_dir}/lib/libduckdb_cpp_api.a)
+target_include_directories(duckdb_cpp_api INTERFACE ${DUCKDB_SOURCE_DIR}/tools/cpp ${DUCKDB_SOURCE_DIR}/src/include)
+target_link_libraries(duckdb_cpp_api INTERFACE duckdb)
+
 add_library(duckdb_parquet STATIC IMPORTED)
 set_property(TARGET duckdb_parquet PROPERTY IMPORTED_LOCATION ${install_dir}/lib/libparquet_extension.a)
 target_include_directories(duckdb_parquet INTERFACE ${DUCKDB_SOURCE_DIR}/extension/parquet/include)
@@ -152,6 +159,7 @@ set_property(TARGET duckdb_core_functions PROPERTY IMPORTED_LOCATION ${install_d
 target_include_directories(duckdb_core_functions INTERFACE ${DUCKDB_SOURCE_DIR}/extension/json/include)
 
 add_dependencies(duckdb duckdb_ep)
+add_dependencies(duckdb_cpp_api duckdb_ep)
 add_dependencies(duckdb_parquet duckdb_ep)
 add_dependencies(duckdb_json duckdb_ep)
 add_dependencies(duckdb_nanoarrow duckdb_ep)

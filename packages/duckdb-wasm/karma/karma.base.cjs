@@ -54,6 +54,8 @@ module.exports = function (config) {
                 flags: [
                     '--disable-gpu',
                     '--no-sandbox',
+                    // macOS prompts for the login keychain when Chrome for Testing reads "Chromium Safe Storage"
+                    '--use-mock-keychain',
                     '--js-flags=""',
                     // KARMA_CHROME_LOG=file collects the console of every context (workers included) in file
                     ...(process.env.KARMA_CHROME_LOG
@@ -66,6 +68,7 @@ module.exports = function (config) {
                 flags: [
                     '--disable-gpu',
                     '--no-sandbox',
+                    '--use-mock-keychain',
                     '--js-flags="--experimental-wasm-threads"',
                 ],
             },

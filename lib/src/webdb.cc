@@ -30,6 +30,7 @@
 #include "duckdb/function/table/arrow.hpp"
 #include "duckdb/function/table/arrow/arrow_duck_schema.hpp"
 #include "duckdb/main/buffered_data/buffered_data.hpp"
+#include "duckdb/main/capi_v2/capi_v2_internal.hpp"
 #include "duckdb/main/prepared_statement.hpp"
 #include "duckdb/main/query_result.hpp"
 #include "duckdb/main/settings.hpp"
@@ -49,6 +50,7 @@
 #include "duckdb/parser/tableref/table_function_ref.hpp"
 #include "duckdb/storage/buffer_manager.hpp"
 #include "duckdb/web/arrow_insert_options.h"
+#include "duckdb/web/arrow_ipc_exporter.h"
 #include "duckdb/web/arrow_ipc_writer.h"
 #include "duckdb/web/config.h"
 #include "duckdb/web/csv_insert_options.h"
@@ -133,9 +135,14 @@ web::Result<std::reference_wrapper<WebDB>> WebDB::Get() {
 }
 
 /// Constructor
-WebDB::Connection::Connection(WebDB& webdb) : webdb_(webdb), connection_(*webdb.database_) {}
+WebDB::Connection::Connection(WebDB& webdb)
+    : webdb_(webdb),
+      connection_v2_(std::make_unique<capiv2::CV2Connection>(*webdb.database_)),
+      cxx_(cxx::Connection::FromOpaque(capiv2::Convert(connection_v2_.get()))) {}
 /// Constructor
 WebDB::Connection::~Connection() = default;
+
+duckdb::Connection& WebDB::Connection::GetConnection() { return *connection_v2_; }
 
 namespace {
 /// Convert identifiers to plain column names
@@ -245,24 +252,160 @@ bool CanStream(const QueryResult& result) {
     return !result.HasError() && result.HasBufferedData() && StreamsByDefault(result.GetStatementType(), result) &&
            result.GetBufferedData().Lifetime() != ResultLifetime::RETAINED;
 }
+
+/// cxx::Connection does not hand out its context
+cxx::Context ContextOf(capiv2::CV2Connection& connection) {
+    capiv2::CV2Context* context = &connection.context_handle;
+    return cxx::detail::HandleFactory::Make<cxx::Context>(capiv2::Convert(context));
+}
+
+/// The handle types of the cxx wrappers, which duckdb_cpp.hpp does not declare
+struct SchemaHandle {
+    using handle = duckdb_v2_schema_handle;
+};
+struct DataChunkHandle {
+    using handle = duckdb_v2_data_chunk_handle;
+};
+
+/// Whether the session has the Arrow settings that ArrowIPCWriter always uses
+bool HasWriterArrowSettings(ClientContext& context, bool lossless_conversion) {
+    auto settings = context.GetClientProperties();
+    return settings.arrow_offset_size == ArrowOffsetSize::REGULAR && !settings.arrow_use_list_view &&
+           !settings.produce_arrow_string_view && settings.arrow_lossless_conversion == lossless_conversion &&
+           settings.arrow_output_version == ArrowFormatVersion::V1_0;
+}
+
+/// With the errors_as_json setting the raw message is JSON, which clients parse. The full message has the error type
+/// in front of it
+web::Status ErrorStatus(const std::string& message, const std::string& raw_message) {
+    bool is_json = raw_message.rfind("{\"exception_type\":", 0) == 0;
+    return web::Status{web::StatusCode::ExecutionError, is_json ? raw_message : message};
+}
+
+web::Status ErrorStatus(const std::exception& e) {
+    auto error = dynamic_cast<const cxx::Exception*>(&e);
+    return ErrorStatus(e.what(), error ? error->GetRawMessage() : "");
+}
+
+/// The C API v2 takes SQL as a C string and would silently drop what follows a NUL byte
+bool HasNulByte(std::string_view text) { return text.find('\0') != std::string_view::npos; }
+
+/// Whether the engine refuses new statements. The C API v2 would parse the text first and report syntax errors instead
+bool HasOpenResult(ClientContext& context) {
+    try {
+        context.VerifyNoOpenResult();
+        return false;
+    } catch (const ResourceInUseException&) {
+        return true;
+    }
+}
+
+template <typename F> web::Status ReadArguments(std::string_view args_json, F add) {
+    rapidjson::Document args_doc;
+    rapidjson::ParseResult ok = args_doc.Parse(args_json.data(), args_json.size());
+    if (!ok) return web::Status{web::StatusCode::Invalid, rapidjson::GetParseError_En(ok.Code())};
+    if (!args_doc.IsArray()) return web::Status{web::StatusCode::Invalid, "Arguments must be given as array"};
+
+    size_t index = 0;
+    for (const auto& v : args_doc.GetArray()) {
+        if (v.IsLosslessDouble())
+            add(v.GetDouble());
+        else if (v.IsString())
+            // Use GetStringLenght otherwise null bytes will be counted as terminators
+            add(std::string_view{v.GetString(), v.GetStringLength()});
+        else if (v.IsNull())
+            add(nullptr);
+        else if (v.IsBool())
+            add(v.GetBool());
+        else
+            return web::Status{web::StatusCode::Invalid,
+                               "Invalid column type encountered for argument " + std::to_string(index)};
+        ++index;
+    }
+    return web::Status::OK();
+}
+
+template <typename T> Value LegacyArgument(T value) {
+    if constexpr (std::is_same_v<T, std::string_view>) {
+        return Value(string_t(value.data(), value.size()));
+    } else {
+        return Value(value);
+    }
+}
+
+template <typename T> cxx::Value Argument(cxx::Factory& factory, T value) {
+    if constexpr (std::is_same_v<T, std::nullptr_t>) {
+        return cxx::Value::CreateNull(factory, factory.CreateType(cxx::LogicalTypeId::VARCHAR));
+    } else if constexpr (std::is_same_v<T, std::string_view>) {
+        return cxx::Value::Create(factory, cxx::varchar_t(value.data(), value.size()));
+    } else {
+        return cxx::Value::Create(factory, value);
+    }
+}
 }  // namespace
 
-web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::MaterializeQueryResult(
-    duckdb::unique_ptr<duckdb::QueryResult> result) {
+void WebDB::Connection::ResetCurrentResults() {
     current_query_result_.reset();
     current_query_stream_.reset();
     current_ipc_writer_.reset();
+}
 
-    ArrowIPCWriter writer{*connection_.context, result->GetTypes(), ColumnNames(result->GetNames()),
+web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::SerializeResult(cxx::QueryResult& result,
+                                                                             cxx::DataChunk chunk) {
+    auto schema = result.GetSchema();
+    // cxx::ArrowExporter follows the Arrow settings of the session, and clients cannot read all of its formats
+    if (!HasWriterArrowSettings(*GetConnection().context, webdb_.config_->arrow_lossless_conversion)) {
+        return SerializeResultLegacy(result, schema, std::move(chunk));
+    }
+    std::vector<cxx::LogicalType> types;
+    std::vector<std::string> names;
+    for (idx_t col = 0; col < schema.GetFieldCount(); col++) {
+        types.push_back(schema.GetFieldType(col));
+        names.emplace_back(schema.GetFieldName(col));
+    }
+    auto context = ContextOf(*connection_v2_);
+    ArrowIPCExporter exporter{context, cxx_.GetFactory(), std::move(types), names, webdb_.config_->query};
+    for (; chunk; chunk = result.FetchChunk()) {
+        WEB_RETURN_NOT_OK(exporter.WriteChunk(chunk));
+    }
+    return exporter.Finish();
+}
+
+web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::SerializeResultLegacy(cxx::QueryResult& result,
+                                                                                   const cxx::Schema& schema,
+                                                                                   cxx::DataChunk chunk) {
+    vector<LogicalType> types;
+    vector<string> names;
+    vector<Identifier> identifiers;
+    for (auto& field : capiv2::Convert(schema.handle<SchemaHandle>())->fields) {
+        types.push_back(field.type);
+        names.push_back(field.name);
+        identifiers.emplace_back(field.name);
+    }
+    auto& context = *GetConnection().context;
+    auto rows = make_uniq<ColumnDataCollection>(Allocator::DefaultAllocator(), types);
+    for (; chunk; chunk = result.FetchChunk()) {
+        rows->Append(*capiv2::Convert(chunk.handle<DataChunkHandle>()));
+    }
+    duckdb::QueryResult materialized{StatementType::SELECT_STATEMENT, StatementProperties{}, std::move(identifiers),
+                                     std::move(rows), context.GetClientProperties()};
+    ArrowIPCWriter writer{context, std::move(types), std::move(names), webdb_.config_->query,
+                          webdb_.config_->arrow_lossless_conversion};
+    return writer.SerializeResult(materialized);
+}
+
+web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::MaterializeQueryResult(
+    duckdb::unique_ptr<duckdb::QueryResult> result) {
+    ResetCurrentResults();
+
+    ArrowIPCWriter writer{*GetConnection().context, result->GetTypes(), ColumnNames(result->GetNames()),
                           webdb_.config_->query, webdb_.config_->arrow_lossless_conversion};
     return writer.SerializeResult(*result);
 }
 
 web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::StreamQueryResult(
     duckdb::unique_ptr<duckdb::QueryResult> result) {
-    current_query_result_.reset();
-    current_query_stream_.reset();
-    current_ipc_writer_.reset();
+    ResetCurrentResults();
     auto types = result->GetTypes();
     auto names = ColumnNames(result->GetNames());
     // Stream the result if possible, otherwise chunks are fetched from the retained result
@@ -274,15 +417,46 @@ web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::StreamQueryResult(
 
     // Serialize the schema, the record batches follow in FetchQueryResults
     current_ipc_writer_ =
-        std::make_unique<ArrowIPCWriter>(*connection_.context, std::move(types), std::move(names),
+        std::make_unique<ArrowIPCWriter>(*GetConnection().context, std::move(types), std::move(names),
                                          webdb_.config_->query, webdb_.config_->arrow_lossless_conversion);
     return current_ipc_writer_->SerializeSchema();
 }
 
 web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::RunQuery(std::string_view text) {
+    if (HasNulByte(text) || HasOpenResult(*GetConnection().context)) return RunQueryLegacy(text);
+    try {
+        // Return the result of the last statement that produces rows, such as a SELECT, even if it is empty. If
+        // there is none, return the last result
+        std::shared_ptr<web::Buffer> buffer;
+        bool has_rows = false;
+        auto statements = cxx_.ParseSQL(std::string{text});
+        while (auto statement = statements.Next()) {
+            auto result = cxx_.Execute(statement);
+            // A statement that expands into several, PIVOT for one, knows its columns only after the first step
+            auto chunk = result.FetchChunk();
+            bool returns_rows = result.GetResultType() == cxx::ResultType::QUERY_RESULT;
+            if (has_rows && !returns_rows) {
+                result.Drain();
+                continue;
+            }
+            WEB_ASSIGN_OR_RAISE(buffer, SerializeResult(result, std::move(chunk)));
+            has_rows = returns_rows;
+        }
+        // Without a statement, the legacy view returns a result without columns
+        if (!buffer) return RunQueryLegacy(text);
+        ResetCurrentResults();
+        return buffer;
+    } catch (std::exception& e) {
+        return ErrorStatus(e);
+    } catch (...) {
+        return web::Status{web::StatusCode::ExecutionError, "unknown exception"};
+    }
+}
+
+web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::RunQueryLegacy(std::string_view text) {
     try {
         // Send the query
-        auto result = connection_.Query(std::string{text});
+        auto result = GetConnection().Query(std::string{text});
         // Multiple statements produce a chain of results, return the last one
         while (true) {
             if (result->HasError()) {
@@ -303,7 +477,7 @@ web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::RunQuery(std::strin
 web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::PendingQuery(std::string_view text,
                                                                           bool allow_stream_result) {
     try {
-        auto statements = connection_.ExtractStatements(std::string{text});
+        auto statements = GetConnection().ExtractStatements(std::string{text});
         if (statements.size() == 0) {
             return web::Status{web::StatusCode::ExecutionError, "no statements"};
         }
@@ -330,7 +504,7 @@ web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::PendingQuery(std::s
 }
 
 web::Status WebDB::Connection::SubmitPendingStatement() {
-    auto result = connection_.Submit(std::move(current_pending_statements_[current_pending_statement_index_]));
+    auto result = GetConnection().Submit(std::move(current_pending_statements_[current_pending_statement_index_]));
     if (result->HasError()) {
         current_pending_query_result_.reset();
         current_pending_statements_.clear();
@@ -494,7 +668,7 @@ DuckDBWasmResultsWrapper WebDB::Connection::FetchQueryResults() {
 web::Result<std::string> WebDB::Connection::GetTableNames(std::string_view text) {
     try {
         rapidjson::Document doc;
-        auto table_name_set = connection_.GetTableNames(std::string{text});
+        auto table_name_set = GetConnection().GetTableNames(std::string{text});
         std::vector<std::string> table_names{table_name_set.begin(), table_name_set.end()};
         std::sort(table_names.begin(), table_names.end());
         auto& array = doc.SetArray();
@@ -513,16 +687,28 @@ web::Result<std::string> WebDB::Connection::GetTableNames(std::string_view text)
 
 web::Result<size_t> WebDB::Connection::CreatePreparedStatement(std::string_view text) {
     try {
-        auto prep = connection_.Prepare(std::string{text});
-        if (prep->HasError()) return web::Status{web::StatusCode::ExecutionError, prep->GetError()};
+        Prepared prepared{std::string{text}, std::nullopt, nullptr};
+        if (!HasNulByte(text) && !HasOpenResult(*GetConnection().context)) {
+            auto statements = cxx_.ParseSQL(prepared.text);
+            auto statement = statements.Next();
+            if (statement && !statements.Next()) prepared.statement = cxx_.Prepare(statement);
+        }
+        // The engine reports the error if there is not exactly one statement
+        if (!prepared.statement) {
+            prepared.legacy = GetConnection().Prepare(prepared.text);
+            if (prepared.legacy->HasError()) {
+                return web::Status{web::StatusCode::ExecutionError, prepared.legacy->GetError()};
+            }
+        }
         auto id = next_prepared_statement_id_++;
 
         // Wrap around if maximum exceeded
         if (next_prepared_statement_id_ == std::numeric_limits<size_t>::max()) next_prepared_statement_id_ = 0;
 
-        prepared_statements_.emplace(id, std::move(prep));
+        prepared_statements_.emplace(id, std::move(prepared));
         return id;
     } catch (std::exception& e) {
+        // Not ErrorStatus: here the legacy view puts the error type in front of the JSON too
         return web::Status{web::StatusCode::ExecutionError, e.what()};
     }
 }
@@ -534,30 +720,18 @@ web::Result<duckdb::unique_ptr<duckdb::QueryResult>> WebDB::Connection::ExecuteP
         if (stmt == prepared_statements_.end())
             return web::Status{web::StatusCode::KeyError, "No prepared statement found with ID"};
 
-        rapidjson::Document args_doc;
-        rapidjson::ParseResult ok = args_doc.Parse(args_json.data(), args_json.size());
-        if (!ok) return web::Status{web::StatusCode::Invalid, rapidjson::GetParseError_En(ok.Code())};
-        if (!args_doc.IsArray()) return web::Status{web::StatusCode::Invalid, "Arguments must be given as array"};
-
         duckdb::vector<duckdb::Value> values;
-        size_t index = 0;
-        for (const auto& v : args_doc.GetArray()) {
-            if (v.IsLosslessDouble())
-                values.emplace_back(v.GetDouble());
-            else if (v.IsString())
-                // Use GetStringLenght otherwise null bytes will be counted as terminators
-                values.emplace_back(string_t(v.GetString(), v.GetStringLength()));
-            else if (v.IsNull())
-                values.emplace_back(nullptr);
-            else if (v.IsBool())
-                values.emplace_back(v.GetBool());
-            else
-                return web::Status{web::StatusCode::Invalid,
-                                   "Invalid column type encountered for argument " + std::to_string(index)};
-            ++index;
-        }
+        WEB_RETURN_NOT_OK(ReadArguments(args_json, [&](auto value) { values.push_back(LegacyArgument(value)); }));
 
-        auto result = allow_stream_result ? stmt->second->Submit(values) : stmt->second->Execute(values);
+        auto& legacy = stmt->second.legacy;
+        if (!legacy) {
+            auto prepared = GetConnection().Prepare(stmt->second.text);
+            if (prepared->HasError()) {
+                return ErrorStatus(prepared->GetError(), prepared->GetErrorObject().RawMessage());
+            }
+            legacy = std::move(prepared);
+        }
+        auto result = allow_stream_result ? legacy->Submit(values) : legacy->Execute(values);
         if (result->HasError()) return web::Status{web::StatusCode::ExecutionError, result->GetError()};
         return result;
     } catch (std::exception& e) {
@@ -567,9 +741,26 @@ web::Result<duckdb::unique_ptr<duckdb::QueryResult>> WebDB::Connection::ExecuteP
 
 web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::RunPreparedStatement(size_t statement_id,
                                                                                   std::string_view args_json) {
-    auto result = ExecutePreparedStatement(statement_id, args_json, false);
-    if (!result.ok()) return result.status();
-    return MaterializeQueryResult(std::move(*result));
+    auto stmt = prepared_statements_.find(statement_id);
+    if (stmt == prepared_statements_.end())
+        return web::Status{web::StatusCode::KeyError, "No prepared statement found with ID"};
+    if (!stmt->second.statement) {
+        auto result = ExecutePreparedStatement(statement_id, args_json, false);
+        if (!result.ok()) return result.status();
+        return MaterializeQueryResult(std::move(*result));
+    }
+    try {
+        std::vector<cxx::Value> values;
+        WEB_RETURN_NOT_OK(
+            ReadArguments(args_json, [&](auto value) { values.push_back(Argument(cxx_.GetFactory(), value)); }));
+        auto result = stmt->second.statement->Execute(values);
+        auto chunk = result.FetchChunk();
+        WEB_ASSIGN_OR_RAISE(auto buffer, SerializeResult(result, std::move(chunk)));
+        ResetCurrentResults();
+        return buffer;
+    } catch (std::exception& e) {
+        return ErrorStatus(e);
+    }
 }
 
 web::Result<std::shared_ptr<web::Buffer>> WebDB::Connection::SendPreparedStatement(size_t statement_id,
@@ -611,7 +802,7 @@ web::Status WebDB::Connection::CreateScalarFunction(std::string_view def_json) {
                                    LogicalType::ANY);
     scalar_function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
     CreateScalarFunctionInfo info(std::move(scalar_function));
-    connection_.context->RegisterFunction(info);
+    GetConnection().context->RegisterFunction(info);
     return web::Status::OK();
 }
 
@@ -748,7 +939,7 @@ web::Status WebDB::Connection::InsertArrowFromIPCStream(nonstd::span<const uint8
         auto scan = TableFunctionScan("scan_arrow_ipc", vector<Value>{std::move(buffers)});
 
         /// Create or insert
-        CreateOrInsert(connection_, arrow_insert_options_->create_new, arrow_insert_options_->schema_name,
+        CreateOrInsert(GetConnection(), arrow_insert_options_->create_new, arrow_insert_options_->schema_name,
                        arrow_insert_options_->table_name, SelectStar(std::move(scan)));
 
         // Reset the ipc stream
@@ -810,7 +1001,7 @@ web::Status WebDB::Connection::InsertCSVFromPath(std::string_view path, std::str
         auto scan = TableFunctionScan("read_csv", std::move(unnamed_params), named_params);
 
         /// Create or insert
-        CreateOrInsert(connection_, options.create_new, options.schema_name, options.table_name,
+        CreateOrInsert(GetConnection(), options.create_new, options.schema_name, options.table_name,
                        SelectStar(std::move(scan)));
 
     } catch (const std::exception& e) {
@@ -877,7 +1068,7 @@ web::Status WebDB::Connection::InsertJSONFromPath(std::string_view path, std::st
             auto scan_select = make_uniq<SelectStatement>();
             scan_select->node = SelectStar(scan->Copy());
             // Prepared rather than only bound, so a failed scan aborts an open transaction as a failed statement does
-            auto prepared = connection_.Prepare(std::move(scan_select));
+            auto prepared = GetConnection().Prepare(std::move(scan_select));
             if (prepared->HasError()) {
                 prepared->GetErrorObject().Throw();
             }
@@ -891,7 +1082,7 @@ web::Status WebDB::Connection::InsertJSONFromPath(std::string_view path, std::st
             }
             auto projection = make_uniq<SelectNode>();
             for (auto& column : unnest_columns) {
-                auto expressions = Parser(*connection_.context).ParseExpressionList(column);
+                auto expressions = Parser(*GetConnection().context).ParseExpressionList(column);
                 if (expressions.size() != 1) {
                     throw ParserException("Expected a single expression in the expression list");
                 }
@@ -903,7 +1094,7 @@ web::Status WebDB::Connection::InsertJSONFromPath(std::string_view path, std::st
         }
 
         /// Create or insert
-        CreateOrInsert(connection_, options.create_new, schema_name, options.table_name, std::move(node));
+        CreateOrInsert(GetConnection(), options.create_new, schema_name, options.table_name, std::move(node));
 
     } catch (const std::exception& e) {
         return web::Status::UnknownError(e.what());
@@ -1058,6 +1249,7 @@ class ProgressBarCustom : public ProgressBarDisplay {
     double value{0.0};
     double times{0.0};
     double to_send{1.0};
+    bool finished{false};
 
    public:
     ProgressBarCustom() {
@@ -1065,9 +1257,13 @@ class ProgressBarCustom : public ProgressBarDisplay {
         times = 0.0;
         to_send = 1.0;
     }
-    ~ProgressBarCustom() {}
+    ~ProgressBarCustom() {
+        if (finished) SendMessage(true, value, times);
+    }
     static void SendMessage(double end, double percentage, double times) {
-        emscripten::val::global("DUCKDB_RUNTIME").call<void>("progressUpdate", end ? 1.0 : 0.0, percentage, times);
+        main_thread::OnMainThread([&] {
+            emscripten::val::global("DUCKDB_RUNTIME").call<void>("progressUpdate", end ? 1.0 : 0.0, percentage, times);
+        });
     }
 
    public:
@@ -1085,12 +1281,8 @@ class ProgressBarCustom : public ProgressBarDisplay {
             }
         }
     }
-    void Finish() {
-        SendMessage(true, value, times);
-        value = 0.0;
-        times = 0.0;
-        to_send = 1.0;
-    }
+    // DuckDB calls this as soon as a streamed result has its first chunk, and destroys the bar when the query ends
+    void Finish() { finished = true; }
     static unique_ptr<ProgressBarDisplay> GetProgressBar() { return make_uniq<ProgressBarCustom>(); }
 };
 
@@ -1099,8 +1291,8 @@ WebDB::Connection* WebDB::Connect() {
     auto conn = duckdb::make_uniq<WebDB::Connection>(*this);
     auto conn_ptr = conn.get();
     connections_.insert({conn_ptr, std::move(conn)});
-    ClientConfig::GetConfig(*conn_ptr->connection_.context).wait_time = 1;
-    ClientConfig::GetConfig(*conn_ptr->connection_.context).display_create_func = ProgressBarCustom::GetProgressBar;
+    ClientConfig::GetConfig(*conn_ptr->GetConnection().context).wait_time = 1;
+    ClientConfig::GetConfig(*conn_ptr->GetConnection().context).display_create_func = ProgressBarCustom::GetProgressBar;
     return conn_ptr;
 }
 
