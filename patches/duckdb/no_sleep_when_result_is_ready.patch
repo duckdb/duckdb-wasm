@@ -1,0 +1,23 @@
+diff --git a/src/parallel/executor.cpp b/src/parallel/executor.cpp
+--- a/src/parallel/executor.cpp
++++ b/src/parallel/executor.cpp
+@@ -476,11 +476,16 @@ QueryResultState Executor::ExecuteTask() {
+ 			TaskScheduler::GetScheduler(context).GetTaskFromProducer(*producer, task);
+ 		}
+ 		if (!task && !HasError()) {
++			auto idle_state = IdleState();
+ #ifdef __EMSCRIPTEN_PTHREADS__
+-			// A positive sleep services the dlopen queue while another worker owns the task.
+-			emscripten_thread_sleep(1);
++			// READY means the query waits for this thread to read the result
++			if (idle_state != QueryResultState::READY) {
++				// A positive sleep services the dlopen queue while another worker owns the task.
++				emscripten_thread_sleep(1);
++				idle_state = IdleState();
++			}
+ #endif
+-			return IdleState();
++			return idle_state;
+ 		}
+ 		if (task) {
+ 			// partially process the task

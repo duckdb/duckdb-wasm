@@ -124,6 +124,7 @@ import { longQueries } from './long_queries.test';
 //import { testEXCEL } from './excel.test';
 //import { testJSON } from './json.test';
 import { testPivot } from './pivot.test';
+import { testQueryResults } from './query_results.test';
 import { testSpill } from './spill.test';
 import { testJsBufferFile } from './js_buffer_file.test';
 
@@ -160,3 +161,4 @@ testTokenizationAsync(() => adb!);
 //testEXCEL(() => db!);
 //testJSON(() => db!);
 testPivot(() => db!);
+testQueryResults(() => db!);
