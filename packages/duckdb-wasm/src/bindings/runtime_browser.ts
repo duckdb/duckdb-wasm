@@ -1,6 +1,6 @@
 import { StatusCode } from '../status';
 import { LogEvent, LogLevel, LogOrigin, LogTopic, Logger } from '../log';
-import { OPFSScratch, OPFS_PREFIX, OPFSAccessMode } from './opfs_scratch';
+import { globToRegExp, OPFSScratch, OPFS_PREFIX, OPFSAccessMode } from './opfs_scratch';
 import { JsBufferFile, JsBufferFileSystem } from './js_buffer_file';
 import { WorkerResponseType } from '../parallel/worker_request';
 import { addS3Headers, getHTTPUrl } from '../utils';
@@ -656,8 +656,12 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                     mod.ccall('duckdb_web_fs_glob_add_path', null, ['string'], [filePath]);
                 }
             } else {
+                const pattern = globToRegExp(path);
                 for (const [filePath] of BROWSER_RUNTIME._files!.entries() || []) {
-                    if (filePath.startsWith(path)) {
+                    if (BROWSER_RUNTIME._opfsScratch && filePath.startsWith(OPFS_PREFIX)) {
+                        continue;
+                    }
+                    if (pattern.test(filePath)) {
                         mod.ccall('duckdb_web_fs_glob_add_path', null, ['string'], [filePath]);
                     }
                 }

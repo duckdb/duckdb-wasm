@@ -522,16 +522,7 @@ export class OPFSScratch {
 
     /** The files matching a glob pattern (* within a name, ** across directories, ? a character) */
     glob(pattern: string): string[] {
-        const regex = new RegExp(
-            '^' +
-                pattern
-                    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-                    .replace(/\*\*/g, '\0')
-                    .replace(/\*/g, '[^/]*')
-                    .replace(/\0/g, '.*')
-                    .replace(/\?/g, '[^/]') +
-                '$',
-        );
+        const regex = globToRegExp(pattern);
         return [...this.files()].filter(path => regex.test(path)).sort();
     }
 
@@ -707,4 +698,23 @@ export class OPFSScratch {
             }
         }
     }
+}
+
+/** Convert a glob pattern (`**`, `*`, `?`) to an anchored RegExp. */
+export function globToRegExp(pattern: string): RegExp {
+    const body = pattern.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token, offset: number) => {
+        switch (token) {
+            case '**/':
+                return offset === 0 || pattern[offset - 1] === '/' ? '(?:.*/)?' : '.*/';
+            case '**':
+                return '.*';
+            case '*':
+                return '[^/]*';
+            case '?':
+                return '[^/]';
+            default:
+                return '\\' + token;
+        }
+    });
+    return new RegExp('^' + body + '$');
 }
