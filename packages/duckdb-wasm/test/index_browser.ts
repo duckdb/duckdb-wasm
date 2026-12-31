@@ -126,6 +126,7 @@ import { longQueries } from './long_queries.test';
 import { testPivot } from './pivot.test';
 import { testSpill } from './spill.test';
 import { testJsBufferFile } from './js_buffer_file.test';
+import { testHTTPRangeProbe } from './http_range_probe.test';
 
 const baseURL = window.location.origin;
 const dataURL = `${baseURL}/data`;
@@ -147,6 +148,7 @@ testBatchStream(() => db!);
 testAsyncBatchStream(() => adb!);
 testFilesystem(() => adb!, resolveData, dataURL, duckdb.DuckDBDataProtocol.HTTP);
 testOPFS(dataURL, () => DUCKDB_BUNDLE!);
+testHTTPRangeProbe(() => DUCKDB_BUNDLE!);
 // The refusal is simulated by wrapping the worker script, which only the single-threaded worker allows
 testOPFSUnavailable(() => ({ ...DUCKDB_BUNDLES.base, pthreadWorker: null }));
 testArrowInsert(() => db!);

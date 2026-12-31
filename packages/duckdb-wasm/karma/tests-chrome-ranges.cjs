@@ -36,7 +36,7 @@ module.exports = function (config) {
     const mixin = base(config);
     config.set({
         ...mixin,
-        plugins: [...config.plugins, { 'middleware:headers': ['factory', HeadersMiddlewareFactory] }],
+        plugins: [...mixin.plugins, { 'middleware:headers': ['factory', HeadersMiddlewareFactory] }],
         beforeMiddleware: ['headers'],
         browsers: ['ChromeHeadlessNoSandbox'],
         reporters: ['spec'],
