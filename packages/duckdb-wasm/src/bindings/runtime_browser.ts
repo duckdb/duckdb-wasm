@@ -493,14 +493,21 @@ export const BROWSER_RUNTIME: DuckDBRuntime & {
                             console.warn(`falling back to full HTTP read for: ${file.dataUrl}`);
                         }
                         // 3. Send non-range request
-                        const xhr = new XMLHttpRequest();
-                        if (file.dataProtocol == DuckDBDataProtocol.S3) {
-                            xhr.open('GET', getHTTPUrl(file.s3Config, file.dataUrl!), false);
-                            addS3Headers(xhr, file.s3Config, file.dataUrl!, 'GET');
-                        } else {
-                            xhr.open('GET', file.dataUrl!, false);
+                        const readFull = () => {
+                            const xhr = new XMLHttpRequest();
+                            if (file.dataProtocol == DuckDBDataProtocol.S3) {
+                                xhr.open('GET', getHTTPUrl(file.s3Config, file.dataUrl!), false);
+                                addS3Headers(xhr, file.s3Config, file.dataUrl!, 'GET');
+                            } else {
+                                xhr.open('GET', file.dataUrl!, false);
+                            }
+                            return { xhr, response: sendBinaryXHR(xhr) };
+                        };
+                        let { xhr, response } = readFull();
+                        // Chromium may return only the byte cached by the probe, asking again returns the whole file
+                        if (xhr.status == 200 && response.byteLength == 1 && +(header(xhr, 'Content-Length') ?? 0) > 1) {
+                            ({ xhr, response } = readFull());
                         }
-                        const response = sendBinaryXHR(xhr);
 
                         // Return buffer
                         if (xhr.status == 200) {

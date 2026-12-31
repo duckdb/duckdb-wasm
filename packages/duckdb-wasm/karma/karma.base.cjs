@@ -16,6 +16,7 @@ module.exports = function (config) {
             'karma-coverage',
             'karma-jasmine-html-reporter',
             require('./s3rver/s3rver'),
+            require('./http-fixture.cjs'),
         ],
         frameworks: ['jasmine', 's3rver'],
         s3rver: {
@@ -41,6 +42,7 @@ module.exports = function (config) {
             '/extensions/': '/base/build/extension_repository/',
             '/data/': '/base/data/',
         },
+        middleware: ['http-fixture'],
         exclude: [],
         port: 9876,
         colors: true,
