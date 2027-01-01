@@ -73,8 +73,12 @@ export function uriEncode(input: string, encode_slash = false) {
     const hexDigit = '0123456789ABCDEF';
     let result = '';
 
-    for (let i = 0; i < input.length; i++) {
-        const ch: string = input[i];
+    // SigV4 percent-encoding operates on the UTF-8 bytes of the input,
+    // not on UTF-16 code units.
+    const bytes = new TextEncoder().encode(input);
+    for (let i = 0; i < bytes.length; i++) {
+        const byte = bytes[i];
+        const ch = String.fromCharCode(byte);
 
         if (
             (ch >= 'A' && ch <= 'Z') ||
@@ -94,8 +98,8 @@ export function uriEncode(input: string, encode_slash = false) {
             }
         } else {
             result += '%';
-            result += hexDigit[ch.charCodeAt(0) >> 4];
-            result += hexDigit[ch.charCodeAt(0) & 15];
+            result += hexDigit[byte >> 4];
+            result += hexDigit[byte & 15];
         }
     }
     return result;

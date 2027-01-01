@@ -107,6 +107,7 @@ afterAll(async () => {
 
 import { testAllTypes, testAllTypesAsync } from './all_types.test';
 import { testHTTPFS, testHTTPFSAsync } from './httpfs_test';
+import { testS3UriEncode } from './s3_uriencode_test';
 import { testBindings, testAsyncBindings } from './bindings.test';
 import { testBatchStream } from './batch_stream.test';
 import { testAsyncBatchStream } from './batch_stream_async.test';
@@ -130,6 +131,7 @@ import { testJsBufferFile } from './js_buffer_file.test';
 const baseURL = window.location.origin;
 const dataURL = `${baseURL}/data`;
 
+testS3UriEncode();
 testHTTPFS(() => db!);
 testHTTPFSAsync(() => adb!, resolveData, dataURL);
 testUDF(() => db!);
